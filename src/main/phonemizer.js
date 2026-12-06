@@ -23,7 +23,11 @@ function numberToWords(n) {
 const EN_LEX = {
   a: 'ə', about: 'əbˈaʊt', action: 'ˈækʃən', activate: 'ˈæktɪveɪt', active: 'ˈæktɪv',
   add: 'æd', added: 'ˈædɪd', after: 'ˈæftɚ', afternoon: 'ˌæftɚnˈuːn', again: 'əɡˈɛn',
-  alarm: 'əlˈɑːɹm', all: 'ˈɔːl', already: 'ɔːlɹˈɛdi', also: 'ˈɔːlsoʊ', always: 'ˈɔːlweɪz',
+  alarm: 'əlˈɑːɹm', algorithm: 'ˈælɡɚˌɪðəm', all: 'ˈɔːl', already: 'ɔːlɹˈɛdi', also: 'ˈɔːlsoʊ', always: 'ˈɔːlweɪz',
+  database: 'dˈeɪtəbeɪs', improvise: 'ˈɪmpɹəvaɪz', improve: 'ɪmpɹˈuːv', improves: 'ɪmpɹˈuːvz',
+  integrity: 'ɪntˈɛɡɹəti', memory: 'mˈɛmɚi', normalization: 'nˌɔːɹməlʌɪzˈeɪʃən', operating: 'ˈɑːpɚeɪtɪŋ',
+  paging: 'pˈeɪdʒɪŋ', process: 'pɹˈɑːsɛs', reduces: 'ɹɪdˈuːsɪz', reduce: 'ɹɪdˈuːs',
+  redundancy: 'ɹɪdˈʌndənsi', shaurya: 'ʃˈɔːɹjə', thread: 'θɹˈɛd',
   am: 'ˈeɪ ˈɛm', an: 'æn', and: 'ænd', another: 'ənˈʌðɚ', answer: 'ˈænsɚ', any: 'ˈɛni',
   app: 'ˈæp', apple: 'ˈæpəl', apps: 'ˈæps', are: 'ɑːɹ', around: 'əɹˈaʊnd', as: 'æz',
   ask: 'æsk', assistant: 'əsˈɪstənt', at: 'æt', audio: 'ˈɔːdioʊ', auto: 'ˈɔːtoʊ',
@@ -264,8 +268,33 @@ function devanagariWordToIpa(word) {
   return out;
 }
 
+const HI_ROMA_MAP = {
+  abhi: 'अभी', aaj: 'आज', aapka: 'आपका', aapke: 'आपके', aur: 'और',
+  baad: 'बाद', baaki: 'बाकी', baje: 'बजे', bas: 'बस', batao: 'बताओ', bhi: 'भी',
+  dena: 'देना', dila: 'दिला', diya: 'दिया', diye: 'दिए',
+  gaya: 'गया', gaye: 'गए',
+  hai: 'है', hain: 'हैं', ho: 'हो', hota: 'होता', hoti: 'होती',
+  kaam: 'काम', kal: 'कल', kar: 'कर', karo: 'करो', ke: 'के', khol: 'खोल', kholo: 'खोलो', koi: 'कोई', kya: 'क्या',
+  mein: 'में', mera: 'मेरा', mere: 'मेरे', meri: 'मेरी',
+  naam: 'नाम', nahi: 'नहीं',
+  par: 'पर', pending: 'पेंडिंग',
+  raha: 'रहा', rahe: 'रहे', rahi: 'रही',
+  sakta: 'सकता', sakti: 'सकती', samay: 'समय', se: 'से', set: 'सेट', shaam: 'शाम', subah: 'सुबह',
+  theek: 'ठीक',
+  yaad: 'याद', yeh: 'यह'
+};
+
+function prepareMixedHinglishForSpeech(text, lang = 'hi') {
+  const input = String(text || '').trim();
+  if (lang !== 'hi' || !input) return input;
+  return input
+    .replace(/\b([A-Za-z]+)\b/g, (word) => HI_ROMA_MAP[word.toLowerCase()] || word)
+    .replace(/(\d{1,2}):00\s*(am|pm)\b/gi, (_, h, ap) => `${h} ${ap.toUpperCase()}`)
+    .replace(/(\d{1,2}:\d{2})\s*(am|pm)\b/gi, (_, t, ap) => `${t} ${ap.toUpperCase()}`);
+}
+
 function normalizeTextForSpeech(text, lang = 'en') {
-  let out = String(text || '')
+  let out = prepareMixedHinglishForSpeech(text, lang)
     .replace(/[\r\n]+/g, '. ')
     .replace(/।/g, '. ')
     .replace(/[“”"()\[\]{}]/g, ' ');
@@ -340,5 +369,6 @@ module.exports = {
   textToPhonemeCodepoints,
   englishWordToIpa,
   devanagariWordToIpa,
-  normalizeTextForSpeech
+  normalizeTextForSpeech,
+  prepareMixedHinglishForSpeech
 };

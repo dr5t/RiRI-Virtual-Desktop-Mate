@@ -66,7 +66,7 @@ test('offline speechEngine wake detection across Indian voices, zero false activ
       return padded;
     };
 
-    for (const [voice, phrase] of [['Aman', 'Hey Ree-Ree'], ['Rishi', 'Hey Ree-Ree'], ['Samantha', 'Hey Ri Ri']]) {
+    for (const [voice, phrase] of [['Daniel', 'Hey Ri Ri'], ['Rishi', 'Hey Ree-Ree'], ['Samantha', 'Hey Ri Ri']]) {
       engine.startWake();
       const pcm = synth(voice, phrase);
       let hit = null;
@@ -638,5 +638,58 @@ test('Electron IPC wake-audio and stt-audio transcribe after 2s silence without 
     assert.match(parsed.sttText, /time/i);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('whisper-base Hinglish/Hindi normalization, general Qwen routing, and mixed Hinglish TTS preparation', async () => {
+  const now = new Date('2026-12-06T09:00:00.000Z');
+  const ytBase = parseCommand('Brave Color or YouTube Palo-Fee Music Search Carro', { now });
+  assert.equal(ytBase.type, 'open_browser_search');
+  assert.equal(ytBase.browser, 'brave');
+  assert.equal(ytBase.site, 'youtube');
+  assert.equal(ytBase.query.toLowerCase(), 'lo-fi music');
+
+  const dbmsBase = parseCommand('dbms revision shamsix bhajyeyad diladena', { now });
+  assert.equal(dbmsBase.type, 'create_reminder');
+  assert.equal(dbmsBase.title, 'dbms revision');
+  assert.equal(dbmsBase.dueAt, '2026-12-06T12:30:00.000Z');
+
+  const noteBase = parseCommand('Normalization per node save karo', { now });
+  assert.equal(noteBase.type, 'save_note');
+  assert.equal(noteBase.text, 'Normalization');
+
+  const noteBaseShort = parseCommand('Normalization Paanote Save', { now });
+  assert.equal(noteBaseShort.type, 'save_note');
+  assert.equal(noteBaseShort.text, 'Normalization');
+
+  const noteSmallHi = parseCommand('नोमलाईशेशन पानोट सेव करो', { now });
+  assert.equal(noteSmallHi.type, 'save_note');
+  assert.equal(noteSmallHi.text, 'Normalization');
+
+  const generalQuestion = parseCommand('What is database normalization?', { now });
+  assert.equal(generalQuestion.type, 'unsupported');
+
+  const { prepareMixedHinglishForSpeech } = require('../src/main/phonemizer.js');
+  const mixed = prepareMixedHinglishForSpeech('Reminder set kar diya, 6:00 pm: DBMS revision with Shaurya.', 'hi');
+  assert.match(mixed, /DBMS revision with Shaurya/);
+  assert.match(mixed, /6 PM/);
+  assert.match(mixed, /सेट कर दिया/);
+
+  const pm = createPackDownloadManager({ searchDirs: [path.resolve('models')] });
+  if (process.platform === 'darwin') {
+    const sysEn = await pm.synthesizeOfflineTts({
+      text: 'What is database normalization? It reduces data redundancy.',
+      lang: 'en',
+      source: 'auto'
+    });
+    const sysHi = await pm.synthesizeOfflineTts({
+      text: 'Abhi 7:35 pm IST ho rahe hain.',
+      lang: 'hi',
+      source: 'auto'
+    });
+    assert.equal(sysEn.ok, true);
+    assert.match(sysEn.voiceName, /Tara|Samantha|Karen/);
+    assert.equal(sysHi.ok, true);
+    assert.match(sysHi.voiceName, /Lekha/);
   }
 });

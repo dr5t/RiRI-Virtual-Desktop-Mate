@@ -148,7 +148,27 @@ export function getSpeechVoiceCapabilities(
   synth = typeof window !== 'undefined' ? window.speechSynthesis : null,
   { preferredVoice = 'auto', offlinePiperReady = false } = {}
 ) {
-  if ((preferredVoice === 'piper-female' || preferredVoice === 'auto') && offlinePiperReady) {
+  if (preferredVoice === 'piper-female' && offlinePiperReady) {
+    return {
+      available: true,
+      hindiVoiceAvailable: true,
+      hindiVoiceName: 'Priyamvada (hi-IN Piper)',
+      englishVoiceName: 'Amy (en-US Piper)'
+    };
+  }
+  const hasNativeWave =
+    typeof window !== 'undefined' &&
+    Boolean(window.deskmateAPI?.synthesizeOfflineTts) &&
+    /mac/i.test(typeof navigator !== 'undefined' ? navigator.platform || '' : '');
+  if (preferredVoice === 'auto' && hasNativeWave) {
+    return {
+      available: true,
+      hindiVoiceAvailable: true,
+      hindiVoiceName: 'Lekha (hi-IN macOS)',
+      englishVoiceName: 'Tara (en-IN macOS)'
+    };
+  }
+  if (preferredVoice === 'auto' && offlinePiperReady) {
     return {
       available: true,
       hindiVoiceAvailable: true,
@@ -196,7 +216,6 @@ async function playOfflinePiperAudio(text, lang, { onStart, onEnd, source = 'aut
   try {
     const res = await api.synthesizeOfflineTts({ text, lang, source });
     if (!res?.ok || !Array.isArray(res.samples) || res.samples.length === 0) {
-      if (onEnd) onEnd();
       return false;
     }
     stopActiveOfflineAudio();
@@ -255,15 +274,14 @@ export function speakResponse(
   const voices = synth && typeof synth.getVoices === 'function' ? synth.getVoices() : [];
   const picked = pickVoiceForLanguage(voices, targetLang, preferredVoice);
 
-  const shouldUsePiper =
-    preferredVoice === 'piper-female' ||
-    (offlinePiperReady && preferredVoice === 'auto') ||
-    (offlinePiperReady && ((targetLang === 'hi' && !picked.hindiVoiceAvailable) || !picked.voice || EXCLUDED_ROBOTIC_OR_MALE.test(picked.voice.name || '')));
-
   const canUseWaveIpc =
     typeof window !== 'undefined' &&
     Boolean(window.deskmateAPI?.synthesizeOfflineTts) &&
     Boolean(window.AudioContext || window.webkitAudioContext);
+
+  const shouldUsePiper =
+    preferredVoice === 'piper-female' ||
+    (preferredVoice === 'auto' && offlinePiperReady && !canUseWaveIpc);
 
   if (shouldUsePiper && offlinePiperReady) {
     if (synth) synth.cancel();
@@ -283,21 +301,25 @@ export function speakResponse(
 
   if (preferredVoice === 'auto' && canUseWaveIpc) {
     if (synth) synth.cancel();
-    playOfflinePiperAudio(String(text), targetLang, { onStart, onEnd, source: 'system' }).then((ok) => {
-      if (!ok && synth && typeof SpeechSynthesisUtterance !== 'undefined') {
-        const fallback = new SpeechSynthesisUtterance(String(text));
-        activeUtterances.add(fallback);
-        fallback.lang = picked.voice?.lang || (targetLang === 'hi' ? 'hi-IN' : 'en-IN');
-        if (picked.voice) fallback.voice = picked.voice;
-        fallback.onend = () => { activeUtterances.delete(fallback); if (onEnd) onEnd(); };
-        fallback.onerror = () => { activeUtterances.delete(fallback); if (onEnd) onEnd(); };
-        synth.speak(fallback);
+    playOfflinePiperAudio(String(text), targetLang, { onStart, onEnd, source: 'auto' }).then((ok) => {
+      if (!ok) {
+        if (synth && typeof SpeechSynthesisUtterance !== 'undefined') {
+          const fallback = new SpeechSynthesisUtterance(String(text));
+          activeUtterances.add(fallback);
+          fallback.lang = picked.voice?.lang || (targetLang === 'hi' ? 'hi-IN' : 'en-IN');
+          if (picked.voice) fallback.voice = picked.voice;
+          fallback.onend = () => { activeUtterances.delete(fallback); if (onEnd) onEnd(); };
+          fallback.onerror = () => { activeUtterances.delete(fallback); if (onEnd) onEnd(); };
+          synth.speak(fallback);
+        } else if (onEnd) {
+          onEnd();
+        }
       }
     });
     return {
       spoken: true,
       hindiVoiceAvailable: true,
-      voiceName: targetLang === 'hi' ? 'Lekha / System Female' : 'Tara (Natural Female)',
+      voiceName: targetLang === 'hi' ? 'Lekha (hi-IN Natural)' : 'Tara (en-IN Natural)',
       fallbackReason: null
     };
   }

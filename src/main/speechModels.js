@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { textToPhonemeCodepoints } = require('./phonemizer');
+const { textToPhonemeCodepoints, prepareMixedHinglishForSpeech } = require('./phonemizer');
 
 const execFileAsync = promisify(execFile);
 
@@ -333,13 +333,14 @@ function createPackDownloadManager({
     }
     const clean = typeof text === 'string' ? text.replace(/[\r\n]+/g, ' ').trim().slice(0, 500) : '';
     if (!clean) return { ok: false, error: 'Empty text.' };
+    const spokenText = lang === 'hi' ? prepareMixedHinglishForSpeech(clean, 'hi') : clean;
     const candidates = lang === 'hi' ? ['Lekha', 'Tara', 'Samantha'] : ['Tara', 'Samantha', 'Karen'];
     for (const voice of candidates) {
       const tmpWav = path.join(os.tmpdir(), `deskmate-say-${crypto.randomUUID()}.wav`);
       try {
         await execFileAsync(
           'say',
-          ['-v', voice, '-r', '175', '-o', tmpWav, '--data-format=LEI16@22050', clean],
+          ['-v', voice, '-r', '175', '-o', tmpWav, '--data-format=LEI16@22050', spokenText],
           { shell: false, timeout: 10000 }
         );
         const parsed = parseWavPcm16(tmpWav);
@@ -361,15 +362,12 @@ function createPackDownloadManager({
   async function synthesizeOfflineTts({ text, lang = 'en', source = 'auto' } = {}) {
     const clean = typeof text === 'string' ? text.trim().slice(0, 500) : '';
     if (!clean) return { ok: false, error: 'Empty text.' };
-    if (source === 'system') {
-      return synthesizeSystemFemaleTts({ text: clean, lang });
+    if (source === 'system' || (source === 'auto' && process.platform === 'darwin')) {
+      const sysRes = await synthesizeSystemFemaleTts({ text: clean, lang });
+      if (sysRes.ok || source === 'system') return sysRes;
     }
     const resolved = resolveTtsPackReady(searchDirs);
     if (!resolved.ready) {
-      if (source === 'auto' && process.platform === 'darwin') {
-        const sysRes = await synthesizeSystemFemaleTts({ text: clean, lang });
-        if (sysRes.ok) return sysRes;
-      }
       return { ok: false, code: 'TTS_MISSING', error: 'Offline female voice pack not installed.' };
     }
     const key = lang === 'hi' ? 'hi' : 'en';

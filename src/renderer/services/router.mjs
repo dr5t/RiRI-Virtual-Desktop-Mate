@@ -54,12 +54,14 @@ const DEVANAGARI_KEYWORD_MAP = [
   [/टर्मिनल/g, 'Terminal'],
   [/स्पॉटिफाई/g, 'Spotify'],
   [/दीबिमस|दिब्यमस|दिब्यम्स|डीबीएमएस/g, 'DBMS'],
+  [/नोमलाईशेशन|नॉर्मलाइज़ेशन/g, 'Normalization'],
   [/रीविजन|रेविजन/g, 'revision'],
   [/खोलो|ओपन करो/g, 'kholo'],
   [/सर्च करो|खोजो/g, 'search karo'],
+  [/पानोट/g, 'par note'],
   [/नोट्स|नोट/g, 'note'],
   [/सेव करो|लिखो/g, 'save karo'],
-  [/याद\s*दिल(?:ा\s*)?(?:देना|डेना)|याद्दिल\s*(?:देना|डेना)|याद\s*दिलाओ|रिमाइंडर/g, 'yaad dila dena'],
+  [/याद\s*दिल(?:ा\s*)?(?:देना|डेना)|याद्दिल\s*(?:देना|डेना)|याद\s*दिलाओ|दिला\s*देना|रिमाइंडर/g, 'yaad dila dena'],
   [/आज/g, 'aaj'],
   [/मेरे|मेरा/g, 'mere'],
   [/क्या/g, 'kya'],
@@ -84,6 +86,17 @@ const DEVANAGARI_KEYWORD_MAP = [
 
 function normalizeSpeechText(text) {
   let out = String(text || '').trim();
+  if (/[\u0600-\u06FF]/.test(out)) {
+    out = out
+      .replace(/ابھی/g, 'abhi')
+      .replace(/کیا/g, 'kya')
+      .replace(/سمے|وقت/g, 'time')
+      .replace(/ہو[\u00C0-\u024F\s]*ہے|ہے/g, 'hai')
+      .replace(/میرے|میرا/g, 'mere')
+      .replace(/آج/g, 'aaj')
+      .replace(/کام/g, 'tasks')
+      .replace(/ہیں/g, 'hain');
+  }
   if (/[\u0900-\u097F]/.test(out)) {
     for (const [pattern, replacement] of DEVANAGARI_KEYWORD_MAP) {
       out = out.replace(pattern, replacement);
@@ -91,11 +104,18 @@ function normalizeSpeechText(text) {
   }
   return out
     .replace(/^(?:hey\s+)?riri[,:\s]+/i, '')
-    .replace(/^(?:and\s+search\s+(?:for\s+)?)?(brave|chrome|safari|edge|firefox)\s*k(?:h)?olo\b/i, '$1 kholo')
+    .replace(/^(?:and\s+search\s+(?:for\s+)?)?(brave|chrome|safari|edge|firefox)\s*(?:k(?:h)?olo|color|kolo)\b/i, '$1 kholo')
+    .replace(/\byoutube\s+(?:pa|par|pe)\s*lo[\s-]*(?:fi|fee)\b/gi, 'youtube par lo-fi')
     .replace(/\byoutube\s+pa\s*lo[\s-]*(?:fi|fee)\b/gi, 'youtube par lo-fi')
+    .replace(/\bsearch\s+(?:carro|kuro)\b/gi, 'search karo')
+    .replace(/\bpa+no[td]e\b/gi, 'par note')
+    .replace(/\bper\s+no[td]e\s+save(?:\s+(?:karo|carro))?\b/gi, 'par note save karo')
+    .replace(/\bshamsix\b/gi, 'shaam 6')
     .replace(/\b(?:shyam|shams)\b(?=\s+\d{1,2}\s*(?::\d{2})?\s*(?:bhaje|bhajya|bajya|baje|bje)\b)/gi, 'shaam')
-    .replace(/\b(?:bhaje|bhajya|bajya)\b/gi, 'baje')
+    .replace(/\b(?:bhaje|bhajya|bhajye|bajya)\b/gi, 'baje')
+    .replace(/\bbhajyeyad\s*diladena\b/gi, 'baje yaad dila dena')
     .replace(/\byaa?d\s*dill?a(?:\s*d[eo]na?)?/gi, 'yaad dila dena')
+    .replace(/\b(\d{1,2})\s*o'?clock,?\s*(?:yaad\s+)?dila\s*dena\b/gi, '$1 baje yaad dila dena')
     .replace(/[.!?।]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -268,7 +288,7 @@ export function parseCommand(rawText, options = {}) {
     return { type: 'media_control', action: 'volume_down', raw: original, replyLang };
   }
 
-  const noteHiMatch = normalized.match(/^(.+?)\s+(?:par|pe)\s+(?:ek\s+)?note\s+(?:save|likh|add)\s*(?:karo|do)?$/i);
+  const noteHiMatch = normalized.match(/^(.+?)\s+(?:par|pe)\s+(?:ek\s+)?note\s+(?:save|likh|add)(?:\s*(?:karo|do))?$/i);
   if (noteHiMatch && noteHiMatch[1].trim()) {
     return { type: 'save_note', text: noteHiMatch[1].trim(), raw: original, replyLang };
   }
@@ -281,7 +301,7 @@ export function parseCommand(rawText, options = {}) {
   }
 
   const remindHiMatch = normalized.match(
-    /^(.+?)\s+(?:yaad\s+dila\s*(?:dena|do|de)?|remind\s+kar\s*(?:dena|do)?)$/i
+    /^(.+?)\s+(?:(?:yaad\s+)?dila\s*(?:dena|do|de)|remind\s+kar\s*(?:dena|do)?)$/i
   );
   if (remindHiMatch) {
     const body = remindHiMatch[1].trim();

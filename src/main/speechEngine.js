@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const WAKE_REGEX = /\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri|heriri|hayriri)\b/i;
+const WAKE_REGEX = /\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri|heriri|hayriri|hairy[\s-]?ri)\b/i;
 
 function matchesWakePhrase(text) {
   return WAKE_REGEX.test(String(text || ''));
@@ -9,7 +9,7 @@ function matchesWakePhrase(text) {
 
 function extractPostWakeCommand(text) {
   const clean = String(text || '').trim();
-  const match = clean.match(/\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri|heriri|hayriri)[,:\s]*(.*)$/i);
+  const match = clean.match(/\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri|heriri|hayriri|hairy[\s-]?ri)[,:\s]*(.*)$/i);
   if (!match) return '';
   return match[1].replace(/^[.,!?।:\s]+|[.,!?।\s]+$/g, '').trim();
 }
@@ -204,7 +204,7 @@ function decodeWithRecognizer(rec, samples) {
     ? trimmed
     : new Float32Array(trimmed || []);
   const stream = rec.createStream();
-  stream.setOption('max_tokens_per_second', '30');
+  stream.setOption('max_tokens_per_second', '40');
   stream.acceptWaveform({ sampleRate: 16000, samples: pcm });
   rec.decode(stream);
   return rec.getResult(stream);
