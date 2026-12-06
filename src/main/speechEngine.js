@@ -200,9 +200,12 @@ function trimSpeechSegment(samples) {
 
 function decodeWithRecognizer(rec, samples) {
   const trimmed = trimSpeechSegment(samples);
+  const pcm = trimmed instanceof Float32Array && trimmed.byteOffset === 0 && trimmed.byteLength === trimmed.buffer.byteLength
+    ? trimmed
+    : new Float32Array(trimmed || []);
   const stream = rec.createStream();
   stream.setOption('max_tokens_per_second', '30');
-  stream.acceptWaveform({ sampleRate: 16000, samples: trimmed });
+  stream.acceptWaveform({ sampleRate: 16000, samples: pcm });
   rec.decode(stream);
   return rec.getResult(stream);
 }
@@ -267,7 +270,7 @@ function decodeWithRecognizer(rec, samples) {
 
       wakeRemainder = feedVadIn512Chunks(wakeVad, wakeRemainder, samples);
       while (!wakeVad.isEmpty()) {
-        const seg = wakeVad.front();
+        const seg = wakeVad.front(false);
         wakeVad.pop();
         if (!seg?.samples || seg.samples.length < 3200) continue;
         const result = decodeWithRecognizer(wakeRec, seg.samples);
@@ -367,7 +370,7 @@ function decodeWithRecognizer(rec, samples) {
       cmdRemainder = feedVadIn512Chunks(cmdVad, cmdRemainder, samples);
 
       if (!cmdVad.isEmpty()) {
-        const seg = cmdVad.front();
+        const seg = cmdVad.front(false);
         cmdVad.pop();
         if (seg?.samples && seg.samples.length >= 3200) {
           cmdActive = false;
@@ -415,7 +418,7 @@ function decodeWithRecognizer(rec, samples) {
       if (cmdVad) {
         cmdVad.flush();
         if (!cmdVad.isEmpty()) {
-          audio = cmdVad.front()?.samples || null;
+          audio = cmdVad.front(false)?.samples || null;
           cmdVad.pop();
         }
         cmdVad.reset();

@@ -60,7 +60,7 @@ test('offline speechEngine wake detection across Indian voices, zero false activ
       const wav = path.join(tmpDir, 'in.wav');
       execFileSync('say', ['-v', voice, '-o', aiff, phrase]);
       execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', aiff, wav]);
-      const w = sherpa.readWave(wav);
+      const w = sherpa.readWave(wav, false);
       const padded = new Float32Array(w.samples.length + 40000);
       padded.set(w.samples, 3200);
       return padded;
@@ -562,5 +562,81 @@ test('2s silence capture, Hinglish Whisper normalization, offline Piper TTS, and
   assert.equal(store.saveSettings({ silenceSec: 99 }).silenceSec, 5);
   const mainSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/main.js'), 'utf8');
   assert.match(mainSrc, /backgroundThrottling:\s*false/);
+  const speechSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/speechEngine.js'), 'utf8');
+  assert.equal(/\.front\(\s*\)/.test(speechSrc), false);
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Electron IPC wake-audio and stt-audio transcribe after 2s silence without external buffer errors', () => {
+  if (process.platform !== 'darwin') return;
+  const electronBin = path.resolve('node_modules/.bin/electron');
+  if (!fs.existsSync(electronBin)) return;
+  const sherpa = require('sherpa-onnx-node');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-ipc-stt-'));
+  const toPcm = (voice, phrase, padTail = 36800) => {
+    const aiff = path.join(tmpDir, 'in.aiff');
+    const wav = path.join(tmpDir, 'in.wav');
+    execFileSync('say', ['-v', voice, '-o', aiff, phrase]);
+    execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', aiff, wav]);
+    const w = sherpa.readWave(wav, false);
+    const out = new Float32Array(w.samples.length + 3200 + padTail);
+    out.set(w.samples, 3200);
+    return Array.from(out);
+  };
+  const wakePcm = toPcm('Samantha', 'Hey Ri Ri', 20000);
+  const cmdPcm = toPcm('Samantha', 'What time is it', 36800);
+  fs.writeFileSync(path.join(tmpDir, 'pcm.json'), JSON.stringify({ wakePcm, cmdPcm }));
+  const entry = path.join(tmpDir, 'ipc_test.js');
+  fs.writeFileSync(entry, `
+    const { app, BrowserWindow } = require('electron');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    app.setPath('userData', ${JSON.stringify(path.join(tmpDir, 'ud'))});
+    process.env.DESKMATE_MODELS_DIR = ${JSON.stringify(path.resolve('models'))};
+    require(${JSON.stringify(path.resolve('src/main/main.js'))});
+    app.whenReady().then(() => {
+      setTimeout(async () => {
+        try {
+          const win = BrowserWindow.getAllWindows()[0];
+          const data = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(tmpDir, 'pcm.json'))}, 'utf8'));
+          const res = await win.webContents.executeJavaScript(\`
+            (async () => {
+              const payload = \${JSON.stringify(data)};
+              await window.deskmateAPI.startWakeDetector();
+              let wakeHit = null;
+              for (let i = 0; i < payload.wakePcm.length; i += 2048) {
+                const r = await window.deskmateAPI.pushWakeAudio(payload.wakePcm.slice(i, i + 2048));
+                if (r?.detected) { wakeHit = r; break; }
+              }
+              await window.deskmateAPI.stopWakeDetector();
+              await window.deskmateAPI.startCommandCapture({ lang: 'auto', silenceSec: 2 });
+              let sttRes = null;
+              for (let i = 0; i < payload.cmdPcm.length; i += 2048) {
+                const r = await window.deskmateAPI.pushCommandAudio(payload.cmdPcm.slice(i, i + 2048));
+                if (r?.done) { sttRes = r; break; }
+              }
+              return { wakeDetected: Boolean(wakeHit?.detected), sttDone: Boolean(sttRes?.done), sttText: sttRes?.text || '' };
+            })()
+          \`);
+          process.stdout.write(JSON.stringify(res) + '\\n');
+        } catch (err) {
+          process.stdout.write(JSON.stringify({ err: err.message }) + '\\n');
+        }
+        setTimeout(() => app.exit(0), 50);
+      }, 1500);
+    });
+  `);
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.ELECTRON_RUN_AS_NODE;
+  try {
+    const out = execFileSync(electronBin, [entry], { env: cleanEnv, encoding: 'utf8', timeout: 30000 }).trim();
+    const lastLine = out.split(/\r?\n/).pop();
+    const parsed = JSON.parse(lastLine);
+    assert.equal(parsed.err, undefined);
+    assert.equal(parsed.wakeDetected, true);
+    assert.equal(parsed.sttDone, true);
+    assert.match(parsed.sttText, /time/i);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
