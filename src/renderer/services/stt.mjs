@@ -12,6 +12,8 @@ export function resolveRecognitionLang(pref = 'auto') {
 export function captureOneCommand({
   muted = false,
   lang = 'auto',
+  silenceSec = 2,
+  noSpeechSec = 7,
   onListeningChange,
   onLevel,
   onTranscript,
@@ -37,20 +39,25 @@ export function captureOneCommand({
   let micStream = null;
   let busyPush = false;
 
-  const cleanup = () => {
+  const cleanup = async () => {
     if (micStream) {
-      micStream.stop();
+      const s = micStream;
       micStream = null;
+      await s.stop();
     }
     if (onLevel) onLevel(0);
     if (onListeningChange) onListeningChange(false);
   };
 
   (async () => {
-    const started = await api.startCommandCapture({ lang: resolveRecognitionLang(lang) });
+    const started = await api.startCommandCapture({
+      lang: resolveRecognitionLang(lang),
+      silenceSec,
+      noSpeechSec
+    });
     if (!started?.ok) {
       finished = true;
-      cleanup();
+      await cleanup();
       if (onError) onError({ code: started?.code || 'MODELS_MISSING', message: started?.message || 'Offline speech models missing. Open Setup to download.' });
       return;
     }
@@ -66,17 +73,22 @@ export function captureOneCommand({
             const res = await api.pushCommandAudio(Array.from(pcm));
             if (res?.done && !finished) {
               finished = true;
-              cleanup();
+              await cleanup();
               if (res.text) {
                 if (onTranscript) onTranscript(res.text, res);
               } else if (onError) {
-                onError({ code: 'no-speech', message: 'No speech detected before the pause. Try again or type a command.' });
+                onError({
+                  code: res.timedOut ? 'timeout' : 'no-speech',
+                  message: res.timedOut
+                    ? 'Listening timed out with no speech detected.'
+                    : 'No speech detected before the pause. Try again or type a command.'
+                });
               }
             }
           } catch (err) {
             if (!finished) {
               finished = true;
-              cleanup();
+              await cleanup();
               if (onError) onError({ code: 'STT_FAILED', message: err?.message || 'Voice transcription failed.' });
             }
           } finally {
@@ -86,13 +98,13 @@ export function captureOneCommand({
       });
     } catch (err) {
       finished = true;
-      cleanup();
+      await cleanup();
       const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
       if (onError) {
         onError({
           code: denied ? 'not-allowed' : 'audio-capture',
           message: denied
-            ? 'Microphone permission was denied. Enable mic access in System Settings or use typed commands.'
+            ? 'Microphone permission was denied. Open System Settings -> Privacy & Security -> Microphone and enable DeskMate.'
             : `No microphone hardware detected (${err?.message || 'error'}). Use typed commands below.`
         });
       }
@@ -105,8 +117,9 @@ export function captureOneCommand({
       if (finished) return;
       finished = true;
       if (micStream) {
-        micStream.stop();
+        const s = micStream;
         micStream = null;
+        await s.stop();
       }
       if (onLevel) onLevel(0);
       try {

@@ -92,6 +92,9 @@ function normalizeSpeechText(text) {
   return out
     .replace(/^(?:hey\s+)?riri[,:\s]+/i, '')
     .replace(/^(?:and\s+search\s+)?(brave|chrome|safari|edge|firefox)\s*k(?:h)?olo\b/i, '$1 kholo')
+    .replace(/\bshyam(?=\s+\d{1,2}\s*(?::\d{2})?\s*bh?a?je\b)/gi, 'shaam')
+    .replace(/\bbhaje\b/gi, 'baje')
+    .replace(/\byaa?d\s+dill?a(?:\s+d[eo]na?)?/gi, 'yaad dila dena')
     .replace(/[.!?।]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -285,7 +288,7 @@ export function parseCommand(rawText, options = {}) {
       /^(.+?)\s+((?:(?:subah|savere|dopahar|shaam|sham|raat)\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?\s*(?:baje|bje)(?:\s+ko)?|\d+\s*(?:minute|minutes|min|mins|ghante|ghanta|hour|hours|hr|hrs)\s*(?:baad|mein))$/i
     );
     if (timeTail) {
-      const title = timeTail[1].trim();
+      const title = timeTail[1].replace(/[,\s]+$/g, '').trim();
       const dueAt = parseDueTimeIST(timeTail[2].replace(/\s+ko$/i, ''), now);
       if (title && dueAt) {
         return { type: 'create_reminder', title, dueAt, raw: original, replyLang };

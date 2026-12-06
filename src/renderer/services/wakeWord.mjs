@@ -1,6 +1,6 @@
 import { startMicPcmStream } from './micStream.mjs';
 
-const WAKE_REGEX = /\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri)\b/i;
+const WAKE_REGEX = /\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri|heriri|hayriri)\b/i;
 
 export function matchesWakePhrase(text) {
   return WAKE_REGEX.test(String(text || ''));
@@ -8,7 +8,7 @@ export function matchesWakePhrase(text) {
 
 export function extractPostWakeCommand(text) {
   const clean = String(text || '').trim();
-  const match = clean.match(/\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri)[,:\s]*(.*)$/i);
+  const match = clean.match(/\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri|heriri|hayriri)[,:\s]*(.*)$/i);
   if (!match) return '';
   return match[1].replace(/^[.,!?।:\s]+|[.,!?।\s]+$/g, '').trim();
 }
@@ -34,7 +34,7 @@ export function createWakeWordController({
 
   async function stopCapture() {
     if (micStream) {
-      micStream.stop();
+      await micStream.stop();
       micStream = null;
     }
     if (typeof window !== 'undefined' && window.deskmateAPI?.stopWakeDetector) {
@@ -85,9 +85,9 @@ export function createWakeWordController({
       enabled = false;
       const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
       const msg = denied
-        ? 'Microphone permission denied. Enable mic access or use typed commands.'
+        ? 'Microphone permission denied. Open System Settings -> Privacy & Security -> Microphone and enable DeskMate.'
         : `No usable microphone hardware found (${err?.message || 'error'}).`;
-      emitState('unsupported', msg);
+      emitState(denied ? 'mic-denied' : 'unsupported', msg);
       if (onError) onError({ code: denied ? 'not-allowed' : 'audio-capture', message: msg });
     }
   }

@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const WAKE_REGEX = /\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri)\b/i;
+const WAKE_REGEX = /\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri|heriri|hayriri)\b/i;
 
 function matchesWakePhrase(text) {
   return WAKE_REGEX.test(String(text || ''));
@@ -9,7 +9,7 @@ function matchesWakePhrase(text) {
 
 function extractPostWakeCommand(text) {
   const clean = String(text || '').trim();
-  const match = clean.match(/\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri)[,:\s]*(.*)$/i);
+  const match = clean.match(/\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri|heriri|hayriri)[,:\s]*(.*)$/i);
   if (!match) return '';
   return match[1].replace(/^[.,!?।:\s]+|[.,!?।\s]+$/g, '').trim();
 }
@@ -26,6 +26,16 @@ function concatFloat32(a, b) {
   out.set(a, 0);
   out.set(b, a.length);
   return out;
+}
+
+function computeRms(samples) {
+  if (!samples || !samples.length) return 0;
+  let sq = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    sq += s * s;
+  }
+  return Math.sqrt(sq / samples.length);
 }
 
 function feedVadIn512Chunks(vad, remainder, incoming) {
@@ -109,9 +119,18 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
   let wakeRemainder = new Float32Array(0);
   let sttRecs = new Map();
   let cmdVad = null;
+  let cmdVadSilenceSec = 2.0;
   let cmdRemainder = new Float32Array(0);
   let cmdLang = '';
   let cmdSamples = [];
+  let cmdTotalSamples = 0;
+  let cmdSilenceSec = 2.0;
+  let cmdNoSpeechSec = 7.0;
+  let cmdHeardSpeech = false;
+  let cmdSpeechSamples = 0;
+  let cmdTrailingSilenceSamples = 0;
+  let cmdNoiseFloor = 0.005;
+  let cmdNoiseFrames = 0;
   let cmdActive = false;
   let wakeActive = false;
 
@@ -160,13 +179,33 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
     return sttRecs.get(key);
   }
 
-  function decodeWithRecognizer(rec, samples) {
-    const stream = rec.createStream();
-    stream.setOption('max_tokens_per_second', '30');
-    stream.acceptWaveform({ sampleRate: 16000, samples });
-    rec.decode(stream);
-    return rec.getResult(stream);
+function trimSpeechSegment(samples) {
+  if (!samples || samples.length <= 6400) return samples;
+  const win = 512;
+  let lastActive = samples.length;
+  for (let end = samples.length; end >= win; end -= win) {
+    let peak = 0;
+    for (let i = end - win; i < end; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > peak) peak = a;
+    }
+    if (peak >= 0.015) {
+      lastActive = end;
+      break;
+    }
   }
+  const clippedEnd = Math.min(samples.length, lastActive + 3200);
+  return clippedEnd >= 3200 ? samples.subarray(0, clippedEnd) : samples;
+}
+
+function decodeWithRecognizer(rec, samples) {
+  const trimmed = trimSpeechSegment(samples);
+  const stream = rec.createStream();
+  stream.setOption('max_tokens_per_second', '30');
+  stream.acceptWaveform({ sampleRate: 16000, samples: trimmed });
+  rec.decode(stream);
+  return rec.getResult(stream);
+}
 
   return {
     getStatus() {
@@ -253,7 +292,7 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
       return { ok: true };
     },
 
-    startCommand({ lang = 'auto' } = {}) {
+    startCommand({ lang = 'auto', silenceSec = 2.0, noSpeechSec = 7.0 } = {}) {
       const info = inspect();
       if (!info.sttReady) {
         return {
@@ -263,17 +302,22 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
         };
       }
       cmdLang = mapLangPref(lang);
+      const parsedSilence = Number(silenceSec);
+      cmdSilenceSec = Number.isFinite(parsedSilence) ? Math.max(0.4, Math.min(5.0, parsedSilence)) : 2.0;
+      const parsedNoSpeech = Number(noSpeechSec);
+      cmdNoSpeechSec = Number.isFinite(parsedNoSpeech) ? Math.max(2.0, Math.min(15.0, parsedNoSpeech)) : 7.0;
       getSttRecognizer(info.found.sttSpec, cmdLang);
-      if (!cmdVad) {
+      if (!cmdVad || Math.abs(cmdVadSilenceSec - cmdSilenceSec) > 0.05) {
+        cmdVadSilenceSec = cmdSilenceSec;
         cmdVad = new sherpa.Vad(
           {
             sileroVad: {
               model: info.found.vadPath,
               threshold: 0.35,
-              minSilenceDuration: 0.65,
+              minSilenceDuration: cmdVadSilenceSec,
               minSpeechDuration: 0.15,
               windowSize: 512,
-              maxSpeechDuration: 12.0
+              maxSpeechDuration: 18.0
             },
             sampleRate: 16000,
             numThreads: 1,
@@ -287,8 +331,14 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
       }
       cmdRemainder = new Float32Array(0);
       cmdSamples = [];
+      cmdTotalSamples = 0;
+      cmdHeardSpeech = false;
+      cmdSpeechSamples = 0;
+      cmdTrailingSilenceSamples = 0;
+      cmdNoiseFloor = 0.005;
+      cmdNoiseFrames = 0;
       cmdActive = true;
-      return { ok: true, sttModel: info.sttModel, lang: cmdLang || 'auto' };
+      return { ok: true, sttModel: info.sttModel, lang: cmdLang || 'auto', silenceSec: cmdSilenceSec };
     },
 
     pushCommandAudio(rawSamples) {
@@ -296,7 +346,24 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
       const samples = rawSamples instanceof Float32Array ? rawSamples : new Float32Array(rawSamples || []);
       if (samples.length === 0) return { done: false };
 
+      const rms = computeRms(samples);
+      if (!cmdHeardSpeech && cmdNoiseFrames < 6) {
+        cmdNoiseFloor = ((cmdNoiseFloor * cmdNoiseFrames) + Math.min(rms, 0.03)) / (cmdNoiseFrames + 1);
+        cmdNoiseFrames += 1;
+      }
+      const speechThreshold = Math.max(0.012, cmdNoiseFloor * 2.5);
+      if (rms >= speechThreshold) {
+        cmdSpeechSamples += samples.length;
+        cmdTrailingSilenceSamples = 0;
+        if (cmdSpeechSamples >= 2400) {
+          cmdHeardSpeech = true;
+        }
+      } else if (cmdHeardSpeech) {
+        cmdTrailingSilenceSamples += samples.length;
+      }
+
       cmdSamples.push(samples);
+      cmdTotalSamples += samples.length;
       cmdRemainder = feedVadIn512Chunks(cmdVad, cmdRemainder, samples);
 
       if (!cmdVad.isEmpty()) {
@@ -318,12 +385,23 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
             cmdVad.reset();
             cmdRemainder = new Float32Array(0);
             cmdSamples = [];
+            cmdTotalSamples = 0;
           }
         }
       }
 
-      const totalSamples = cmdSamples.reduce((acc, a) => acc + a.length, 0);
-      if (totalSamples >= 16000 * 12) {
+      if (cmdHeardSpeech && cmdTrailingSilenceSamples >= Math.round((cmdSilenceSec + 0.15) * 16000)) {
+        return this.finishCommand();
+      }
+      if (!cmdHeardSpeech && cmdTotalSamples >= Math.round(cmdNoSpeechSec * 16000)) {
+        cmdActive = false;
+        cmdVad.reset();
+        cmdRemainder = new Float32Array(0);
+        cmdSamples = [];
+        cmdTotalSamples = 0;
+        return { done: true, text: '', timedOut: true };
+      }
+      if (cmdTotalSamples >= 16000 * 18) {
         return this.finishCommand();
       }
       return { done: false };
@@ -332,6 +410,7 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
     finishCommand() {
       if (!cmdActive) return { done: true, text: '' };
       cmdActive = false;
+      const hadSpeech = cmdHeardSpeech;
       let audio = null;
       if (cmdVad) {
         cmdVad.flush();
@@ -341,7 +420,7 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
         }
         cmdVad.reset();
       }
-      if (!audio && cmdSamples.length > 0) {
+      if (!audio && hadSpeech && cmdSamples.length > 0) {
         const total = cmdSamples.reduce((acc, a) => acc + a.length, 0);
         if (total >= 3200) {
           audio = new Float32Array(total);
@@ -354,6 +433,7 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
       }
       cmdRemainder = new Float32Array(0);
       cmdSamples = [];
+      cmdTotalSamples = 0;
       if (!audio || audio.length < 3200) return { done: true, text: '' };
 
       const info = inspect();

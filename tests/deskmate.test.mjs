@@ -21,7 +21,12 @@ import {
   validateLlmEndpoint
 } from '../src/renderer/assistant.mjs';
 import { parseDueTimeIST, formatTimeIST } from '../src/renderer/services/time.mjs';
-import { detectLanguage, pickVoiceForLanguage, listSelectableVoices } from '../src/renderer/services/tts.mjs';
+import {
+  detectLanguage,
+  pickVoiceForLanguage,
+  listSelectableVoices,
+  getSpeechVoiceCapabilities
+} from '../src/renderer/services/tts.mjs';
 
 const require = createRequire(import.meta.url);
 const { createStore } = require('../src/main/store.js');
@@ -56,7 +61,7 @@ test('offline speechEngine wake detection across Indian voices, zero false activ
       execFileSync('say', ['-v', voice, '-o', aiff, phrase]);
       execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', aiff, wav]);
       const w = sherpa.readWave(wav);
-      const padded = new Float32Array(w.samples.length + 20000);
+      const padded = new Float32Array(w.samples.length + 40000);
       padded.set(w.samples, 3200);
       return padded;
     };
@@ -503,5 +508,59 @@ test('speechModels verifies real non-empty files, handles cancel/retry, and chec
 
   packServer.closeAllConnections?.();
   await new Promise((r) => packServer.close(r));
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('2s silence capture, Hinglish Whisper normalization, offline Piper TTS, and background wake config', async () => {
+  const phonetic = parseCommand('Dbms revision, Shyam 6 Bhaje Yaad Dilla Dena', {
+    now: new Date('2026-12-06T09:00:00.000Z')
+  });
+  assert.equal(phonetic.type, 'create_reminder');
+  assert.equal(phonetic.title, 'Dbms revision');
+  assert.equal(phonetic.dueAt, '2026-12-06T12:30:00.000Z');
+
+  const caps = getSpeechVoiceCapabilities(
+    { getVoices: () => [{ name: 'Rishi', lang: 'en-IN' }] },
+    { preferredVoice: 'auto', offlinePiperReady: true }
+  );
+  assert.equal(caps.englishVoiceName, 'Amy (en-US Piper)');
+  assert.equal(caps.hindiVoiceName, 'Priyamvada (hi-IN Piper)');
+
+  const autoVoice = speakResponse('Hello', { enabled: true, preferredVoice: 'auto', offlinePiperReady: true });
+  assert.equal(autoVoice.voiceName, 'Amy (en-US Piper)');
+
+  const engine = createSpeechEngine({ searchDirs: [path.resolve('models')] });
+  const noSpeechStart = engine.startCommand({ lang: 'en', silenceSec: 2.0, noSpeechSec: 2.0 });
+  assert.equal(noSpeechStart.ok, true);
+  assert.equal(noSpeechStart.silenceSec, 2.0);
+  let timedOut = null;
+  const zeroChunk = new Float32Array(2048);
+  for (let n = 0; n < 20; n += 1) {
+    const res = engine.pushCommandAudio(zeroChunk);
+    if (res.done) {
+      timedOut = res;
+      break;
+    }
+  }
+  assert.equal(timedOut?.done, true);
+  assert.equal(timedOut?.timedOut, true);
+
+  const pm = createPackDownloadManager({ searchDirs: [path.resolve('models')] });
+  if (pm.getStatus('tts').state === 'ready') {
+    const enOut = await pm.synthesizeOfflineTts({ text: "Hmm, what's on today?", lang: 'en', source: 'piper' });
+    const hiOut = await pm.synthesizeOfflineTts({ text: 'नमस्ते, शाम 6 बजे याद दिला दूँगी।', lang: 'hi', source: 'piper' });
+    assert.equal(enOut.ok, true);
+    assert.equal(hiOut.ok, true);
+    assert.ok(enOut.samples.length > 8000);
+    assert.ok(hiOut.samples.length > 8000);
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskmate-silence-'));
+  const store = createStore(path.join(tmpDir, 'data.json'));
+  const saved = store.saveSettings({ silenceSec: 2.5 });
+  assert.equal(saved.silenceSec, 2.5);
+  assert.equal(store.saveSettings({ silenceSec: 99 }).silenceSec, 5);
+  const mainSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/main.js'), 'utf8');
+  assert.match(mainSrc, /backgroundThrottling:\s*false/);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

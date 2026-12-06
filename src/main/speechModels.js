@@ -1,7 +1,10 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { textToPhonemeCodepoints } = require('./phonemizer');
 
 const execFileAsync = promisify(execFile);
 
@@ -300,11 +303,75 @@ function createPackDownloadManager({
     return { ok: true };
   }
 
-  async function synthesizeOfflineTts({ text, lang = 'en' } = {}) {
+  function parseWavPcm16(wavPath) {
+    const buf = fs.readFileSync(wavPath);
+    let offset = 12;
+    let sampleRate = 22050;
+    while (offset + 8 <= buf.length) {
+      const id = buf.toString('ascii', offset, offset + 4);
+      const size = buf.readUInt32LE(offset + 4);
+      if (id === 'fmt ' && offset + 20 <= buf.length) {
+        sampleRate = buf.readUInt32LE(offset + 12);
+      } else if (id === 'data') {
+        const start = offset + 8;
+        const end = Math.min(buf.length, start + size);
+        const count = Math.floor((end - start) / 2);
+        const samples = new Array(count);
+        for (let i = 0; i < count; i++) {
+          samples[i] = buf.readInt16LE(start + i * 2) / 32768;
+        }
+        return { samples, sampleRate };
+      }
+      offset += 8 + size + (size % 2);
+    }
+    return null;
+  }
+
+  async function synthesizeSystemFemaleTts({ text, lang = 'en' } = {}) {
+    if (process.platform !== 'darwin') {
+      return { ok: false, code: 'SYSTEM_TTS_UNSUPPORTED', error: 'Native wave synthesis is macOS-only.' };
+    }
+    const clean = typeof text === 'string' ? text.replace(/[\r\n]+/g, ' ').trim().slice(0, 500) : '';
+    if (!clean) return { ok: false, error: 'Empty text.' };
+    const candidates = lang === 'hi' ? ['Lekha', 'Tara', 'Samantha'] : ['Tara', 'Samantha', 'Karen'];
+    for (const voice of candidates) {
+      const tmpWav = path.join(os.tmpdir(), `deskmate-say-${crypto.randomUUID()}.wav`);
+      try {
+        await execFileAsync(
+          'say',
+          ['-v', voice, '-r', '175', '-o', tmpWav, '--data-format=LEI16@22050', clean],
+          { shell: false, timeout: 10000 }
+        );
+        const parsed = parseWavPcm16(tmpWav);
+        if (parsed?.samples?.length) {
+          return {
+            ok: true,
+            samples: parsed.samples,
+            sampleRate: parsed.sampleRate,
+            voiceName: `${voice} (macOS Natural)`
+          };
+        }
+      } catch {} finally {
+        try { fs.unlinkSync(tmpWav); } catch {}
+      }
+    }
+    return { ok: false, error: 'macOS system voice synthesis failed.' };
+  }
+
+  async function synthesizeOfflineTts({ text, lang = 'en', source = 'auto' } = {}) {
     const clean = typeof text === 'string' ? text.trim().slice(0, 500) : '';
     if (!clean) return { ok: false, error: 'Empty text.' };
+    if (source === 'system') {
+      return synthesizeSystemFemaleTts({ text: clean, lang });
+    }
     const resolved = resolveTtsPackReady(searchDirs);
-    if (!resolved.ready) return { ok: false, code: 'TTS_MISSING', error: 'Offline female voice pack not installed.' };
+    if (!resolved.ready) {
+      if (source === 'auto' && process.platform === 'darwin') {
+        const sysRes = await synthesizeSystemFemaleTts({ text: clean, lang });
+        if (sysRes.ok) return sysRes;
+      }
+      return { ok: false, code: 'TTS_MISSING', error: 'Offline female voice pack not installed.' };
+    }
     const key = lang === 'hi' ? 'hi' : 'en';
     const voiceCfg = key === 'hi' ? resolved.hi : resolved.en;
     try {
@@ -314,8 +381,7 @@ function createPackDownloadManager({
           model: {
             vits: {
               model: voiceCfg.model,
-              tokens: voiceCfg.tokens,
-              dataDir: voiceCfg.dataDir
+              tokens: voiceCfg.tokens
             },
             numThreads: 2,
             provider: 'cpu',
@@ -324,7 +390,16 @@ function createPackDownloadManager({
         });
         ttsEngines.set(key, tts);
       }
-      const audio = await ttsEngines.get(key).generateAsync({ text: clean, sid: 0, speed: 1.0 });
+      const phonemeCodepoints = textToPhonemeCodepoints(clean, { lang: key, tokensPath: voiceCfg.tokens });
+      if (!phonemeCodepoints.length) {
+        return { ok: false, error: 'Unable to phonemize speech text.' };
+      }
+      const audio = await ttsEngines.get(key).generateAsync({
+        text: '',
+        sid: 0,
+        speed: 1.0,
+        generationConfig: { phonemeCodepoints, speed: 1.0 }
+      });
       if (!audio?.samples?.length) return { ok: false, error: 'No audio generated.' };
       return {
         ok: true,
@@ -353,6 +428,7 @@ function createPackDownloadManager({
     startDownload,
     cancelDownload,
     synthesizeOfflineTts,
+    synthesizeSystemFemaleTts,
     cancelAll
   };
 }

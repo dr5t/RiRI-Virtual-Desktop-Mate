@@ -40,6 +40,7 @@ const HI_FEMALE_PREFERRED = [
 const EXCLUDED_ROBOTIC_OR_MALE = /\b(albert|aman|rishi|daniel|fred|junior|ralph|eddy|reed|grandpa|grandma|jester|organ|bad news|good news|bahh|bells|boing|bubbles|cellos|wobble|zarvox|trinoids|whisper|rocko|sandy|superstar|pratham)\b/i;
 
 let activeOfflineCtx = null;
+const activeUtterances = new Set();
 
 export function detectLanguage(text) {
   const value = String(text || '');
@@ -147,7 +148,7 @@ export function getSpeechVoiceCapabilities(
   synth = typeof window !== 'undefined' ? window.speechSynthesis : null,
   { preferredVoice = 'auto', offlinePiperReady = false } = {}
 ) {
-  if (preferredVoice === 'piper-female' && offlinePiperReady) {
+  if ((preferredVoice === 'piper-female' || preferredVoice === 'auto') && offlinePiperReady) {
     return {
       available: true,
       hindiVoiceAvailable: true,
@@ -185,15 +186,24 @@ function stopActiveOfflineAudio() {
   }
 }
 
-async function playOfflinePiperAudio(text, lang, { onStart, onEnd } = {}) {
+async function playOfflinePiperAudio(text, lang, { onStart, onEnd, source = 'auto' } = {}) {
   const api = typeof window !== 'undefined' ? window.deskmateAPI : null;
   const AudioCtx = typeof window !== 'undefined' ? window.AudioContext || window.webkitAudioContext : null;
-  if (!api?.synthesizeOfflineTts || !AudioCtx) return false;
+  if (!api?.synthesizeOfflineTts || !AudioCtx) {
+    if (onEnd) onEnd();
+    return false;
+  }
   try {
-    const res = await api.synthesizeOfflineTts({ text, lang });
-    if (!res?.ok || !Array.isArray(res.samples) || res.samples.length === 0) return false;
+    const res = await api.synthesizeOfflineTts({ text, lang, source });
+    if (!res?.ok || !Array.isArray(res.samples) || res.samples.length === 0) {
+      if (onEnd) onEnd();
+      return false;
+    }
     stopActiveOfflineAudio();
     const ctx = new AudioCtx({ sampleRate: res.sampleRate });
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
     activeOfflineCtx = ctx;
     const buffer = ctx.createBuffer(1, res.samples.length, res.sampleRate);
     buffer.copyToChannel(new Float32Array(res.samples), 0);
@@ -247,11 +257,22 @@ export function speakResponse(
 
   const shouldUsePiper =
     preferredVoice === 'piper-female' ||
+    (offlinePiperReady && preferredVoice === 'auto') ||
     (offlinePiperReady && ((targetLang === 'hi' && !picked.hindiVoiceAvailable) || !picked.voice || EXCLUDED_ROBOTIC_OR_MALE.test(picked.voice.name || '')));
+
+  const canUseWaveIpc =
+    typeof window !== 'undefined' &&
+    Boolean(window.deskmateAPI?.synthesizeOfflineTts) &&
+    Boolean(window.AudioContext || window.webkitAudioContext);
 
   if (shouldUsePiper && offlinePiperReady) {
     if (synth) synth.cancel();
-    playOfflinePiperAudio(String(text), targetLang, { onStart, onEnd });
+    if (canUseWaveIpc) {
+      playOfflinePiperAudio(String(text), targetLang, { onStart, onEnd, source: 'piper' });
+    } else {
+      if (onStart) onStart();
+      if (onEnd) onEnd();
+    }
     return {
       spoken: true,
       hindiVoiceAvailable: true,
@@ -260,21 +281,46 @@ export function speakResponse(
     };
   }
 
+  if (preferredVoice === 'auto' && canUseWaveIpc) {
+    if (synth) synth.cancel();
+    playOfflinePiperAudio(String(text), targetLang, { onStart, onEnd, source: 'system' }).then((ok) => {
+      if (!ok && synth && typeof SpeechSynthesisUtterance !== 'undefined') {
+        const fallback = new SpeechSynthesisUtterance(String(text));
+        activeUtterances.add(fallback);
+        fallback.lang = picked.voice?.lang || (targetLang === 'hi' ? 'hi-IN' : 'en-IN');
+        if (picked.voice) fallback.voice = picked.voice;
+        fallback.onend = () => { activeUtterances.delete(fallback); if (onEnd) onEnd(); };
+        fallback.onerror = () => { activeUtterances.delete(fallback); if (onEnd) onEnd(); };
+        synth.speak(fallback);
+      }
+    });
+    return {
+      spoken: true,
+      hindiVoiceAvailable: true,
+      voiceName: targetLang === 'hi' ? 'Lekha / System Female' : 'Tara (Natural Female)',
+      fallbackReason: null
+    };
+  }
+
   if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
+    if (onEnd) onEnd();
     return { spoken: false, hindiVoiceAvailable: false, fallbackReason: null };
   }
   try {
     stopAllSpeech(synth);
     const utterance = new SpeechSynthesisUtterance(String(text));
+    activeUtterances.add(utterance);
     utterance.rate = 1.0;
     utterance.pitch = 1.0;
     utterance.lang = picked.voice?.lang || (targetLang === 'hi' ? 'hi-IN' : 'en-IN');
     if (picked.voice) utterance.voice = picked.voice;
     if (onStart) utterance.onstart = onStart;
-    if (onEnd) {
-      utterance.onend = onEnd;
-      utterance.onerror = onEnd;
-    }
+    const cleanupUtterance = () => {
+      activeUtterances.delete(utterance);
+      if (onEnd) onEnd();
+    };
+    utterance.onend = cleanupUtterance;
+    utterance.onerror = cleanupUtterance;
     synth.speak(utterance);
     return {
       spoken: true,
@@ -308,7 +354,7 @@ export function speakAndWait(text, options = {}) {
       resolve(spoken);
     };
 
-    const timer = setTimeout(() => finish(true), 6000);
+    const timer = setTimeout(() => finish(true), 18000);
     const result = speakResponse(text, {
       ...options,
       onStart: options.onStart,

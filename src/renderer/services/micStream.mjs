@@ -62,7 +62,7 @@ export async function startMicPcmStream({ onPcm16k, onLevel } = {}) {
   muteGain.connect(ctx.destination);
 
   return {
-    stop() {
+    async stop() {
       if (!active) return;
       active = false;
       try {
@@ -70,8 +70,9 @@ export async function startMicPcmStream({ onPcm16k, onLevel } = {}) {
         source.disconnect();
         muteGain.disconnect();
       } catch {}
-      ctx.close().catch(() => {});
       for (const track of stream.getTracks()) track.stop();
+      await ctx.close().catch(() => {});
+      await new Promise((r) => setTimeout(r, 60));
       if (onLevel) onLevel(0);
     }
   };

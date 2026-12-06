@@ -134,8 +134,16 @@ function refreshTrayMenu() {
   if (!tray || !store) return;
   const current = store.loadState().settings;
   const visible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+  const wakeLabel = current.micMuted
+    ? 'Status: Microphone Muted'
+    : current.handsFreeWake
+      ? 'Status: Wake Armed ("Hey RiRI")'
+      : 'Status: Wake Paused (Push-to-Talk Ready)';
+  tray.setToolTip(`DeskMate — ${wakeLabel.replace('Status: ', '')}`);
 
   const menu = Menu.buildFromTemplate([
+    { label: wakeLabel, enabled: false },
+    { type: 'separator' },
     {
       label: visible ? 'Hide DeskMate to Tray' : 'Show DeskMate',
       click: () => {
@@ -192,7 +200,10 @@ function refreshTrayMenu() {
       checked: Boolean(current.startOnLogin),
       click: () => {
         const res = applyStartOnLogin(!current.startOnLogin);
-        store.saveSettings({ startOnLogin: res.enabled });
+        const speechReady = Boolean(packManager && packManager.getStatus('speech')?.state === 'ready');
+        const next = { startOnLogin: res.enabled };
+        if (res.enabled && speechReady && !current.micMuted) next.handsFreeWake = true;
+        store.saveSettings(next);
         refreshTrayMenu();
         sendTrayAction({ type: 'sync-settings', settings: store.loadState().settings });
       }
@@ -339,7 +350,10 @@ function registerHandlers() {
   ipcMain.handle('deskmate:wake-stop', safeIpc(() => speechEngine.stopWake()));
   ipcMain.handle('deskmate:stt-start', safeIpc((_e, options) => {
     const lang = typeof options?.lang === 'string' ? options.lang.slice(0, 16) : 'auto';
-    return speechEngine.startCommand({ lang });
+    const settings = store.loadState().settings;
+    const silenceSec = Number.isFinite(Number(options?.silenceSec)) ? Number(options.silenceSec) : (settings.silenceSec || 2);
+    const noSpeechSec = Number.isFinite(Number(options?.noSpeechSec)) ? Number(options.noSpeechSec) : 7;
+    return speechEngine.startCommand({ lang, silenceSec, noSpeechSec });
   }));
   ipcMain.handle('deskmate:stt-audio', safeIpc((_e, samples) => {
     if (!validatePcmPayload(samples)) throw new Error('Invalid audio frame.');
@@ -350,7 +364,13 @@ function registerHandlers() {
   ipcMain.handle('deskmate:set-login-item', safeIpc((_e, enabled) => {
     if (typeof enabled !== 'boolean') throw new Error('Invalid login setting.');
     const result = applyStartOnLogin(enabled);
-    const settings = store.saveSettings({ startOnLogin: result.enabled });
+    const current = store.loadState().settings;
+    const speechReady = Boolean(packManager && packManager.getStatus('speech')?.state === 'ready');
+    const patch = { startOnLogin: result.enabled };
+    if (result.enabled && speechReady && !current.micMuted) {
+      patch.handsFreeWake = true;
+    }
+    const settings = store.saveSettings(patch);
     refreshTrayMenu();
     return { ...result, settings };
   }));
@@ -391,7 +411,8 @@ function registerHandlers() {
       throw new Error('Invalid TTS payload.');
     }
     const lang = payload.lang === 'hi' ? 'hi' : 'en';
-    return packManager.synthesizeOfflineTts({ text: payload.text, lang });
+    const source = payload.source === 'system' || payload.source === 'piper' ? payload.source : 'auto';
+    return packManager.synthesizeOfflineTts({ text: payload.text, lang, source });
   }));
 
   ipcMain.handle('deskmate:show-window', safeIpc(() => {
@@ -422,7 +443,8 @@ function createWindow({ show = true } = {}) {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      webviewTag: false
+      webviewTag: false,
+      backgroundThrottling: false
     }
   });
 

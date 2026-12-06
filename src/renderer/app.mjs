@@ -230,6 +230,8 @@ const wakeController = createWakeWordController({
     els.wakeStatusText.textContent = detail;
     if (status === 'model-missing') {
       state.lastMicErrorMode = 'setup-required';
+    } else if (status === 'mic-denied') {
+      state.lastMicErrorMode = 'permission-error';
     } else if (status === 'unsupported') {
       state.lastMicErrorMode = /permission|denied/i.test(detail) ? 'permission-error' : 'unsupported';
     } else {
@@ -239,13 +241,14 @@ const wakeController = createWakeWordController({
       if (status === 'listening-wake') setMode('wake');
       else if (status === 'muted') setMode('muted');
       else if (status === 'model-missing') setMode('setup-required');
+      else if (status === 'mic-denied') setMode('permission-error');
       else if (status === 'unsupported') setMode(state.lastMicErrorMode);
       else setMode(resolveIdleMode());
     }
     renderWakeControls();
   },
   onLevel: (level) => {
-    els.micLevelFill.style.width = `${Math.round(level * 100)}%`;
+    updateMicMeter(level);
   },
   onError: async (err) => {
     state.settings = await saveSettings({ handsFreeWake: false });
@@ -259,6 +262,23 @@ const wakeController = createWakeWordController({
     setStatus(err.message, { ok: false, errorMode: state.lastMicErrorMode, showAiSetup: missing });
   }
 });
+
+function updateMicMeter(level) {
+  const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+  els.micLevelFill.style.width = `${Math.round(clamped * 100)}%`;
+  const bars = els.equalizer?.querySelectorAll('.eq-bar');
+  if (!bars || !bars.length) return;
+  if (clamped <= 0.01) {
+    bars.forEach((bar) => {
+      bar.style.removeProperty('--eq-scale');
+    });
+    return;
+  }
+  bars.forEach((bar, i) => {
+    const wave = 0.35 + clamped * (0.65 + ((i % 3) * 0.2));
+    bar.style.transform = `scaleY(${Math.min(1.6, wave).toFixed(2)})`;
+  });
+}
 
 function updateClock() {
   const ist = formatClockIST(new Date());
@@ -1123,7 +1143,7 @@ async function captureSpokenCommand({ isFollowUp = false } = {}) {
       if (perm.status === 'denied' || perm.status === 'restricted') {
         state.conversationActive = false;
         state.lastMicErrorMode = 'permission-error';
-        setStatus('Microphone permission is denied in OS Settings. Enable it or use typed commands below.', {
+        setStatus('Microphone permission is denied. Open System Settings -> Privacy & Security -> Microphone and enable DeskMate.', {
           ok: false,
           errorMode: 'permission-error'
         });
@@ -1135,6 +1155,7 @@ async function captureSpokenCommand({ isFollowUp = false } = {}) {
 
   await wakeController.pauseForCommand();
   const followUpSec = Math.max(0, Math.min(30, Number(state.settings.followUpTimeoutSec ?? 8)));
+  const silenceSec = Math.max(1, Math.min(5, Number(state.settings.silenceSec ?? 2)));
   if (followUpSec > 0) state.conversationActive = true;
 
   if (state.followUpTimer) {
@@ -1144,22 +1165,27 @@ async function captureSpokenCommand({ isFollowUp = false } = {}) {
   if (isFollowUp && followUpSec > 0) {
     state.followUpTimer = setTimeout(() => {
       endVoiceConversation({ cue: true, message: 'Follow-up timed out. Standing by.' });
-    }, followUpSec * 1000);
+    }, (followUpSec + 3) * 1000);
   }
+
+  setMode('listening');
+  els.lastTranscript.textContent = isFollowUp
+    ? 'Follow-up ready (say a command or "stop" / "that’s all")...'
+    : 'Listening until 2s silence...';
 
   state.listeningSession = startListening({
     muted: state.settings.micMuted,
     lang: state.settings.speechLang || 'auto',
+    silenceSec,
+    noSpeechSec: isFollowUp ? Math.max(4, followUpSec) : 7,
     onLevel: (level) => {
-      els.micLevelFill.style.width = `${Math.round(level * 100)}%`;
+      updateMicMeter(level);
     },
     onListeningChange: (listening) => {
       if (listening) {
         setMode('listening');
-        els.lastTranscript.textContent = isFollowUp
-          ? 'Follow-up ready (say a command or "stop" / "that’s all")...'
-          : 'Listening until natural pause...';
       } else {
+        updateMicMeter(0);
         state.listeningSession = null;
       }
     },
@@ -1178,7 +1204,7 @@ async function captureSpokenCommand({ isFollowUp = false } = {}) {
       }
 
       const canLoop = state.conversationActive && followUpSec > 0 && !state.settings.micMuted;
-      await runTextCommand(transcript, { waitForSpeech: canLoop });
+      await runTextCommand(transcript, { waitForSpeech: canLoop || Boolean(state.settings.spokenReplies) });
 
       if (canLoop && state.conversationActive && !state.pendingConfirmation && !state.settings.micMuted) {
         await captureSpokenCommand({ isFollowUp: true });
@@ -1192,6 +1218,14 @@ async function captureSpokenCommand({ isFollowUp = false } = {}) {
         state.followUpTimer = null;
       }
       state.listeningSession = null;
+      updateMicMeter(0);
+      if (err?.code === 'timeout' || err?.code === 'no-speech') {
+        await endVoiceConversation({
+          cue: true,
+          message: isFollowUp ? 'Follow-up ended. Standing by.' : 'No speech detected before pause. Standing by.'
+        });
+        return;
+      }
       state.conversationActive = false;
       const errMode = err?.code === 'MODELS_MISSING'
         ? 'setup-required'
@@ -1215,10 +1249,12 @@ async function triggerWakeActivation(trailingCommand = '') {
     setStatus('Microphone is muted. Unmute before triggering voice.', { ok: false, errorMode: 'muted' });
     return;
   }
+  await wakeController.pauseForCommand();
   if (window.deskmateAPI?.showWindow) {
     await window.deskmateAPI.showWindow();
   }
 
+  setMode('listening');
   await playListeningCue({
     muted: state.settings.micMuted,
     cuesEnabled: state.settings.soundCues !== false
@@ -1232,13 +1268,15 @@ async function triggerWakeActivation(trailingCommand = '') {
     lang: 'en',
     preferredVoice: state.settings.preferredVoice || 'auto',
     offlinePiperReady: state.packStatuses?.tts?.state === 'ready',
-    onStart: () => setMode('speaking')
+    onStart: () => setMode('speaking'),
+    onEnd: () => setMode('listening')
   });
+  await new Promise((r) => setTimeout(r, 120));
 
   if (trailingCommand) {
     const canLoop = Number(state.settings.followUpTimeoutSec ?? 8) > 0;
     state.conversationActive = canLoop;
-    await runTextCommand(trailingCommand, { waitForSpeech: canLoop });
+    await runTextCommand(trailingCommand, { waitForSpeech: canLoop || Boolean(state.settings.spokenReplies) });
     if (canLoop && state.conversationActive && !state.pendingConfirmation && !state.settings.micMuted) {
       await captureSpokenCommand({ isFollowUp: true });
     } else {
@@ -1394,6 +1432,9 @@ function bindEvents() {
 
   els.wakePauseBtn.addEventListener('click', async () => {
     state.wakePaused = !state.wakePaused;
+    if (state.wakePaused && (state.listeningSession || state.conversationActive)) {
+      await endVoiceConversation({ cue: true, message: 'Hands-free wake listening paused.' });
+    }
     renderWakeControls();
     await wakeController.setPaused(state.wakePaused);
     setStatus(state.wakePaused ? 'Hands-free wake listening paused.' : 'Hands-free wake listening resumed.', { ok: true });
@@ -1601,9 +1642,13 @@ function bindEvents() {
     const res = await window.deskmateAPI.setStartOnLogin(!state.settings.startOnLogin);
     state.settings = res.settings;
     renderSettings();
+    renderWakeControls();
+    if (res.enabled && res.settings?.handsFreeWake && !state.settings.micMuted && !state.wakePaused) {
+      await wakeController.setEnabled(true);
+    }
     setStatus(
       res.supported
-        ? `Start with computer ${res.enabled ? 'enabled (launches to tray)' : 'disabled'}.`
+        ? `Start with computer ${res.enabled ? 'enabled (launches to tray & arms wake)' : 'disabled'}.`
         : 'Start with computer is not supported on this OS.',
       { ok: res.supported }
     );
@@ -1686,11 +1731,17 @@ function bindEvents() {
   els.ttsPackCancelBtn.addEventListener('click', () => cancelPackDownload('tts'));
 
   if (window.deskmateAPI?.onPackProgress) {
-    window.deskmateAPI.onPackProgress((status) => {
+    window.deskmateAPI.onPackProgress(async (status) => {
       if (status?.kind === 'speech' || status?.kind === 'tts') {
         state.packStatuses[status.kind] = status;
         renderAllModelPacks();
-        if (status.state === 'ready') renderVoiceCapabilities();
+        if (status.state === 'ready') {
+          renderVoiceCapabilities();
+          if (status.kind === 'speech' && state.settings.startOnLogin && !state.settings.micMuted) {
+            state.settings = await saveSettings({ handsFreeWake: true });
+            await wakeController.setEnabled(true);
+          }
+        }
       }
     });
   }
@@ -1781,6 +1832,9 @@ function bindEvents() {
         state.settings = action.settings;
         renderSettings();
         renderWakeControls();
+        if (action.settings.handsFreeWake && !state.wakePaused && !state.settings.micMuted) {
+          await wakeController.setEnabled(true);
+        }
       }
     });
   }
@@ -1867,6 +1921,11 @@ async function init() {
   });
 
   if (state.settings.micMuted) await wakeController.setMuted(true);
+  const shouldAutoArm =
+    state.packStatuses?.speech?.state === 'ready' &&
+    !state.settings.micMuted &&
+    (state.settings.handsFreeWake || state.settings.startOnLogin);
+
   if (state.packStatuses?.speech?.state !== 'ready') {
     els.wakeStatusText.textContent = 'Offline voice models not downloaded yet (~198.6 MiB). Open Setup to download; typed commands work anytime.';
     setStatus('Offline voice models not downloaded yet. Open Setup to download, or type any command below.', {
@@ -1874,8 +1933,30 @@ async function init() {
       errorMode: 'setup-required',
       showAiSetup: true
     });
-  } else if (state.settings.handsFreeWake) {
-    await wakeController.setEnabled(true);
+  } else if (shouldAutoArm) {
+    let micPermStatus = 'unknown';
+    if (window.deskmateAPI?.checkMicPermission) {
+      try {
+        const perm = await window.deskmateAPI.checkMicPermission();
+        micPermStatus = perm?.status || 'unknown';
+      } catch {}
+    }
+    if (micPermStatus === 'denied' || micPermStatus === 'restricted') {
+      state.lastMicErrorMode = 'permission-error';
+      state.settings = await saveSettings({ handsFreeWake: false });
+      renderWakeControls();
+      els.wakeStatusText.textContent = 'Microphone permission denied. Open System Settings -> Privacy & Security -> Microphone and enable DeskMate.';
+      setMode('permission-error');
+      setStatus('Microphone permission is denied. Enable DeskMate under System Settings -> Privacy & Security -> Microphone.', {
+        ok: false,
+        errorMode: 'permission-error'
+      });
+    } else {
+      if (!state.settings.handsFreeWake) {
+        state.settings = await saveSettings({ handsFreeWake: true });
+      }
+      await wakeController.setEnabled(true);
+    }
   } else if (window.deskmateAPI?.getSpeechStatus) {
     const speechInfo = await window.deskmateAPI.getSpeechStatus();
     els.wakeStatusText.textContent = speechInfo.message;

@@ -40,6 +40,7 @@ function defaultState() {
       spokenReplies: true,
       soundCues: true,
       followUpTimeoutSec: 8,
+      silenceSec: 2,
       preferredVoice: 'auto',
       preferredBrowser: 'default',
       speechLang: 'auto',
@@ -86,6 +87,8 @@ function sanitizeState(raw) {
   const s = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
   const rawTimeout = Number(s.followUpTimeoutSec);
   const followUpTimeoutSec = Number.isFinite(rawTimeout) ? Math.max(0, Math.min(30, Math.round(rawTimeout))) : 8;
+  const rawSilence = Number(s.silenceSec);
+  const silenceSec = Number.isFinite(rawSilence) ? Math.max(1, Math.min(5, Number(rawSilence.toFixed(1)))) : 2;
   return {
     notes: Array.isArray(raw.notes) ? raw.notes.filter((n) => n && typeof n.id === 'string' && typeof n.text === 'string') : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks.filter((t) => t && typeof t.id === 'string' && typeof t.title === 'string').map(sanitizeTask) : [],
@@ -94,6 +97,7 @@ function sanitizeState(raw) {
       spokenReplies: typeof s.spokenReplies === 'boolean' ? s.spokenReplies : true,
       soundCues: typeof s.soundCues === 'boolean' ? s.soundCues : true,
       followUpTimeoutSec,
+      silenceSec,
       preferredVoice:
         typeof s.preferredVoice === 'string' && s.preferredVoice.trim()
           ? s.preferredVoice.replace(/[\r\n\0]/g, '').trim().slice(0, 80)
@@ -345,10 +349,15 @@ function createStore(filePath) {
         ? Number(nextSettings.followUpTimeoutSec)
         : cur.followUpTimeoutSec;
       const clampedTimeout = Number.isFinite(nextTimeout) ? Math.max(0, Math.min(30, Math.round(nextTimeout))) : cur.followUpTimeoutSec;
+      const nextSilence = nextSettings.silenceSec !== undefined
+        ? Number(nextSettings.silenceSec)
+        : cur.silenceSec;
+      const clampedSilence = Number.isFinite(nextSilence) ? Math.max(1, Math.min(5, Number(nextSilence.toFixed(1)))) : (cur.silenceSec || 2);
       const updated = {
         spokenReplies: typeof nextSettings.spokenReplies === 'boolean' ? nextSettings.spokenReplies : cur.spokenReplies,
         soundCues: typeof nextSettings.soundCues === 'boolean' ? nextSettings.soundCues : cur.soundCues,
         followUpTimeoutSec: clampedTimeout,
+        silenceSec: clampedSilence,
         preferredVoice:
           typeof nextSettings.preferredVoice === 'string' && nextSettings.preferredVoice.trim()
             ? nextSettings.preferredVoice.replace(/[\r\n\0]/g, '').trim().slice(0, 80)
