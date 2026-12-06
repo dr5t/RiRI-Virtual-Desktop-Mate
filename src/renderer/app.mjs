@@ -102,7 +102,10 @@ const els = {
   cuesState: document.getElementById('cues-state'),
   helpToggle: document.getElementById('help-toggle'),
   helpClose: document.getElementById('help-close'),
-  helpCard: document.getElementById('help-card'),
+  helpModal: document.getElementById('help-modal'),
+  deskMain: document.getElementById('desk-main'),
+  consoleDeck: document.getElementById('console-deck'),
+  conversationLog: document.getElementById('conversation-log'),
   consoleModePill: document.getElementById('console-mode-pill'),
   equalizer: document.getElementById('equalizer'),
   wakeToggle: document.getElementById('wake-toggle'),
@@ -133,6 +136,7 @@ const els = {
   exampleChips: document.getElementById('example-chips'),
   tasksPanel: document.getElementById('tasks-panel'),
   tasksPanelTitle: document.getElementById('tasks-panel-title'),
+  openTasksBtn: document.getElementById('open-tasks-btn'),
   cloudInlineStatus: document.getElementById('cloud-inline-status'),
   taskFilterGroup: document.getElementById('task-filter-group'),
   notesPanel: document.getElementById('notes-panel'),
@@ -502,14 +506,17 @@ function renderTasks() {
   const nowMs = Date.now();
   const isDeskView = state.activeView === 'desk';
   const effectiveFilter = isDeskView ? 'pending' : state.taskFilter;
-  els.tasksPanelTitle.textContent = isDeskView ? 'Today’s Pending Tasks' : 'All Tasks & Reminders';
+  els.tasksPanelTitle.textContent = isDeskView ? 'Today’s Reminders' : 'All Tasks & Reminders';
   els.taskFilterGroup.hidden = isDeskView;
+  els.openTasksBtn.hidden = !isDeskView;
+  els.taskForm.hidden = isDeskView;
 
-  const filtered = state.tasks.filter((task) => {
+  const allFiltered = state.tasks.filter((task) => {
     if (effectiveFilter === 'pending') return !task.completed;
     if (effectiveFilter === 'done') return task.completed;
     return true;
   });
+  const filtered = isDeskView ? allFiltered.slice(0, 6) : allFiltered;
 
   els.tasksList.innerHTML = '';
   els.tasksEmpty.hidden = filtered.length > 0;
@@ -752,11 +759,40 @@ function renderHistory() {
   }
 }
 
+function appendConversationTurn(userText, assistantText) {
+  if (!userText && !assistantText) return;
+  const turns = [
+    ...(userText ? [{ role: 'YOU', text: userText, assistant: false }] : []),
+    ...(assistantText ? [{ role: 'DESKMATE', text: assistantText, assistant: true }] : [])
+  ];
+  for (const t of turns) {
+    const li = document.createElement('li');
+    li.className = 'convo-turn';
+    const roleEl = document.createElement('span');
+    roleEl.className = `convo-role${t.assistant ? ' is-assistant' : ''}`;
+    roleEl.textContent = t.role;
+    const bodyEl = document.createElement('span');
+    bodyEl.className = 'convo-text';
+    bodyEl.textContent = t.text;
+    li.append(roleEl, bodyEl);
+    els.conversationLog.appendChild(li);
+  }
+  while (els.conversationLog.children.length > 10) {
+    els.conversationLog.removeChild(els.conversationLog.firstElementChild);
+  }
+  els.conversationLog.hidden = false;
+  els.conversationLog.scrollTop = els.conversationLog.scrollHeight;
+}
+
 function applyView(view) {
   state.activeView = view;
   for (const tab of els.navTabs) {
-    tab.classList.toggle('is-active', tab.dataset.view === view);
+    const active = tab.dataset.view === view;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-current', active ? 'page' : 'false');
   }
+  els.deskMain.classList.toggle('is-desk-view', view === 'desk');
+  els.consoleDeck.hidden = view !== 'desk';
   els.tasksPanel.hidden = view !== 'desk' && view !== 'tasks';
   els.notesPanel.hidden = view !== 'notes';
   els.historyPanel.hidden = view !== 'history';
@@ -817,7 +853,7 @@ async function runIntent(intent, rawLabel, { confirmed = false, waitForSpeech = 
     renderHistory();
   }
   if (outcome.openHelp) {
-    els.helpCard.hidden = false;
+    els.helpModal.hidden = false;
     els.helpToggle.setAttribute('aria-expanded', 'true');
   }
   if (outcome.focusView) {
@@ -828,6 +864,10 @@ async function runIntent(intent, rawLabel, { confirmed = false, waitForSpeech = 
     ok: outcome.ok,
     fallbackSearch: outcome.fallbackSearch || null
   });
+
+  if (rawLabel || outcome.message) {
+    appendConversationTurn(rawLabel, outcome.message);
+  }
 
   if (rawLabel && outcome.intent !== 'clear_history') {
     state.history = await updateCommandHistory({
@@ -898,7 +938,9 @@ async function runTextCommand(rawText, { waitForSpeech = false } = {}) {
           state.chatHistory = [...state.chatHistory, { role: 'user', text: clean }, { role: 'assistant', text: chatRes.reply }].slice(-12);
           intent = validateIntent({ type: 'chat_reply', reply: chatRes.reply, raw: clean });
         } else {
-          setStatus(chatRes?.error || 'Offline AI model could not generate an answer.', { ok: false, showAiSetup: true });
+          const msg = chatRes?.error || 'Offline AI model could not generate an answer.';
+          setStatus(msg, { ok: false, showAiSetup: true });
+          appendConversationTurn(clean, msg);
           return;
         }
       } else if (state.settings.llmEnabled) {
@@ -921,10 +963,9 @@ async function runTextCommand(rawText, { waitForSpeech = false } = {}) {
           };
         }
       } else {
-        setStatus(
-          'Offline AI model is not downloaded yet (Qwen 2.5 1.5B, ~1.04 GiB). Set it up in Setup for general Q&A, or type "help" for built-in commands.',
-          { ok: false, showAiSetup: true }
-        );
+        const msg = 'Offline AI model is not downloaded yet (Qwen 2.5 1.5B, ~1.04 GiB). Set it up in Setup for general Q&A, or type "help" for built-in commands.';
+        setStatus(msg, { ok: false, showAiSetup: true });
+        appendConversationTurn(clean, msg);
         return;
       }
     }
@@ -1252,15 +1293,31 @@ function bindEvents() {
     setStatus(`Speech input language set to ${els.speechLangSelect.value}.`, { ok: true });
   });
 
+  els.openTasksBtn.addEventListener('click', () => applyView('tasks'));
+
   els.helpToggle.addEventListener('click', () => {
-    const nextHidden = !els.helpCard.hidden;
-    els.helpCard.hidden = nextHidden;
+    const nextHidden = !els.helpModal.hidden;
+    els.helpModal.hidden = nextHidden;
     els.helpToggle.setAttribute('aria-expanded', String(!nextHidden));
   });
 
   els.helpClose.addEventListener('click', () => {
-    els.helpCard.hidden = true;
+    els.helpModal.hidden = true;
     els.helpToggle.setAttribute('aria-expanded', 'false');
+  });
+
+  els.helpModal.addEventListener('click', (event) => {
+    if (event.target === els.helpModal) {
+      els.helpModal.hidden = true;
+      els.helpToggle.setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !els.helpModal.hidden) {
+      els.helpModal.hidden = true;
+      els.helpToggle.setAttribute('aria-expanded', 'false');
+    }
   });
 
   els.micButton.addEventListener('click', handleMicClick);

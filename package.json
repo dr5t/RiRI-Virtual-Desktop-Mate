@@ -9,10 +9,11 @@
     "setup:models": "node scripts/setup-models.js",
     "cloud": "node cloud/server.js",
     "test": "node --test tests/*.test.mjs",
-    "package:mac": "electron-builder --mac dir",
-    "package:win": "electron-builder --win dir --x64",
-    "package:linux": "electron-builder --linux dir --x64",
-    "package": "electron-builder --mac"
+    "package:mac": "electron-builder --mac dmg zip --arm64",
+    "package:mac:x64": "electron-builder --mac dmg zip --x64",
+    "package:win": "electron-builder --win nsis --x64",
+    "package:linux": "electron-builder --linux AppImage deb --x64",
+    "package": "electron-builder"
   },
   "keywords": [
     "deskmate",
@@ -25,6 +26,7 @@
   "build": {
     "appId": "com.deskmate.assistant",
     "productName": "DeskMate",
+    "artifactName": "DeskMate-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist"
     },
@@ -33,6 +35,11 @@
       "assets/**/*",
       "package.json"
     ],
+    "asarUnpack": [
+      "node_modules/sherpa-onnx*/**/*",
+      "node_modules/@node-llama-cpp/**/*",
+      "node_modules/node-llama-cpp/**/*"
+    ],
     "mac": {
       "icon": "assets/icon.png",
       "category": "public.app-category.productivity",
@@ -40,20 +47,22 @@
         "NSMicrophoneUsageDescription": "DeskMate uses the microphone only when you enable Push to Talk or Hands-Free Wake ('Hey RiRI'). Raw audio is never saved or uploaded."
       },
       "target": [
-        "dir"
+        "dmg",
+        "zip"
       ]
     },
     "win": {
       "icon": "assets/icon.png",
       "target": [
-        "dir"
+        "nsis"
       ]
     },
     "linux": {
       "icon": "assets/icon.png",
       "category": "Utility",
       "target": [
-        "dir"
+        "AppImage",
+        "deb"
       ]
     }
   },

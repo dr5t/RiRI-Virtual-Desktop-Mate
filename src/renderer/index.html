@@ -63,8 +63,8 @@
       </div>
     </header>
 
-    <main class="desk-main">
-      <section class="console-deck" aria-label="Voice and command console">
+    <main class="desk-main is-desk-view" id="desk-main">
+      <section class="console-deck" id="console-deck" aria-label="Voice and command console">
         <div class="deck-header">
           <div class="signal-strip">
             <span class="status-pill is-asleep" id="console-mode-pill">ASLEEP</span>
@@ -147,6 +147,8 @@
           </div>
         </div>
 
+        <ul class="conversation-feed" id="conversation-log" hidden aria-label="Conversation turns"></ul>
+
         <form id="command-form" class="command-bar">
           <label class="sr-only" for="command-input">Command input</label>
           <span class="prompt-glyph" aria-hidden="true">&gt;_</span>
@@ -177,45 +179,6 @@
         </div>
       </section>
 
-      <section class="help-card" id="help-card" hidden aria-label="Supported commands guide">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">Supported Commands (Hindi / Hinglish / English)</h2>
-            <p class="panel-subtitle">Validated local routing — no arbitrary shell commands from speech or text.</p>
-          </div>
-          <button type="button" id="help-close" class="small-btn">Close</button>
-        </div>
-        <div class="help-grid">
-          <div class="help-group">
-            <h3>Tasks &amp; Reminders (IST)</h3>
-            <ul>
-              <li><code>Aaj mere kya tasks hain?</code></li>
-              <li><code>Mera pending kaam bata</code></li>
-              <li><code>RiRI, DBMS revision shaam 6 baje yaad dila dena</code></li>
-              <li><code>Complete DBMS revision</code></li>
-            </ul>
-          </div>
-          <div class="help-group">
-            <h3>Browsers, YouTube &amp; Notes</h3>
-            <ul>
-              <li><code>Brave kholo aur YouTube par lo-fi music search karo</code></li>
-              <li><code>Chrome mein HTML form tutorials search karo</code></li>
-              <li><code>Normalization par note save karo</code></li>
-              <li><code>Play music</code> (opens YouTube results)</li>
-            </ul>
-          </div>
-          <div class="help-group">
-            <h3>Apps, Media &amp; Time</h3>
-            <ul>
-              <li><code>Open Calculator</code> / <code>Terminal kholo</code></li>
-              <li><code>Pause music</code> / <code>Next track</code></li>
-              <li><code>What time is it?</code> / <code>Aaj ki date kya hai?</code></li>
-              <li><code>Delete all notes</code> (asks confirmation)</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
       <div class="workspace-grid" id="workspace-grid">
         <section class="panel-card tasks-panel" id="tasks-panel" aria-label="Today's tasks">
           <div class="panel-header">
@@ -223,14 +186,17 @@
               <h2 class="panel-title" id="tasks-panel-title">Today’s Pending Tasks</h2>
               <p class="panel-subtitle" id="tasks-panel-sub">Times shown in Asia/Kolkata (IST). Cloud fallback: <strong id="cloud-inline-status">Unavailable</strong>.</p>
             </div>
-            <div class="filter-group" id="task-filter-group" hidden role="group" aria-label="Filter tasks">
-              <button type="button" class="filter-btn is-active" data-filter="all">All</button>
-              <button type="button" class="filter-btn" data-filter="pending">Pending</button>
-              <button type="button" class="filter-btn" data-filter="done">Done</button>
+            <div class="panel-header-actions">
+              <button type="button" id="open-tasks-btn" class="small-btn">Manage Tasks</button>
+              <div class="filter-group" id="task-filter-group" hidden role="group" aria-label="Filter tasks">
+                <button type="button" class="filter-btn is-active" data-filter="all">All</button>
+                <button type="button" class="filter-btn" data-filter="pending">Pending</button>
+                <button type="button" class="filter-btn" data-filter="done">Done</button>
+              </div>
             </div>
           </div>
 
-          <form id="task-form" class="inline-form">
+          <form id="task-form" class="inline-form" hidden>
             <label class="sr-only" for="task-title-input">Task title</label>
             <input id="task-title-input" type="text" placeholder="Add a task (e.g. DBMS revision)" required>
             <label class="sr-only" for="task-time-input">Reminder time</label>
@@ -333,43 +299,6 @@
               </div>
             </div>
 
-            <div class="setup-box">
-              <h3>Cloud Reminders (When PC Is Off)</h3>
-              <p class="hint-text" id="cloud-setup-status">Cloud fallback unavailable (not configured). Only tasks you mark as Cloud sync when enabled. Email API keys and WhatsApp tokens stay server-side in cloud/server.js.</p>
-              <form id="cloud-form" class="llm-form">
-                <div class="setup-row">
-                  <label for="cloud-toggle"><strong>Enable Cloud Sync</strong></label>
-                  <button type="button" id="cloud-toggle" class="switch-btn" role="switch" aria-checked="false">
-                    <span class="led-dot" aria-hidden="true"></span>
-                    <span id="cloud-state-label">OFF</span>
-                  </button>
-                </div>
-                <label class="field-label" for="cloud-endpoint-input">Cloud Scheduler URL (HTTPS or localhost)</label>
-                <input id="cloud-endpoint-input" type="url" placeholder="http://127.0.0.1:8787">
-                <label class="field-label" for="cloud-token-input">Sync Bearer Token (DESKMATE_CLOUD_SECRET)</label>
-                <input id="cloud-token-input" type="password" placeholder="Optional bearer token">
-                <label class="field-label" for="cloud-email-input">Email Recipient (Primary, uses server Resend key)</label>
-                <input id="cloud-email-input" type="email" placeholder="student@example.com">
-                <label class="field-label" for="cloud-wa-input">Official WhatsApp Phone (Optional E.164)</label>
-                <input id="cloud-wa-input" type="text" placeholder="+9198XXXXXXXX">
-                <label class="cloud-optin-check">
-                  <input id="cloud-wa-optin" type="checkbox">
-                  <span>I explicitly opt in to official WhatsApp template reminders (requires Meta Business verification &amp; template fees)</span>
-                </label>
-                <div class="banner-actions">
-                  <button type="submit" class="small-btn primary-btn">Save Cloud Settings</button>
-                  <button type="button" id="cloud-sync-btn" class="small-btn">Sync Now</button>
-                </div>
-              </form>
-            </div>
-          </div>
-
-          <div class="setup-grid">
-            <div class="setup-box">
-              <h3>Detected Desktop Apps</h3>
-              <div class="apps-grid" id="apps-grid"></div>
-            </div>
-
             <div class="setup-box" id="local-ai-box">
               <h3>Built-in Offline AI (No Ollama / No API Key)</h3>
               <p class="hint-text">Model: <strong>Qwen 2.5 1.5B Instruct (Q4_K_M GGUF)</strong> &middot; Download: 1.04 GiB (~1.12 GB) &middot; Storage: ~1.2 GB free disk &middot; RAM: ~2.0 GB &middot; License: Apache-2.0 &middot; Languages: English, Hindi, Hinglish.</p>
@@ -381,34 +310,115 @@
                 <button type="button" id="local-llm-retry-btn" class="small-btn primary-btn" hidden>Retry Download</button>
               </div>
             </div>
-
-            <div class="setup-box">
-              <h3>Assistant Chat &amp; Intent LLM (Optional Override)</h3>
-              <p class="hint-text" id="llm-status-hint">Off by default. Prefers a local Ollama endpoint; external providers only run when explicitly configured (typed/transcribed text only, never raw audio).</p>
-              <form id="llm-form" class="llm-form">
-                <div class="setup-row">
-                  <label for="llm-toggle"><strong>Enable LLM Chat / Fallback</strong></label>
-                  <button type="button" id="llm-toggle" class="switch-btn" role="switch" aria-checked="false">
-                    <span class="led-dot" aria-hidden="true"></span>
-                    <span id="llm-state-label">OFF</span>
-                  </button>
-                </div>
-                <label class="field-label" for="llm-endpoint-input">Endpoint (Local Ollama or HTTPS Chat Completions)</label>
-                <input id="llm-endpoint-input" type="url" placeholder="http://127.0.0.1:11434/api/generate">
-                <label class="field-label" for="llm-model-input">Model</label>
-                <input id="llm-model-input" type="text" placeholder="llama3.2:3b">
-                <label class="field-label" for="llm-apikey-input">Optional API Key (Session memory only)</label>
-                <input id="llm-apikey-input" type="password" placeholder="Blank for local Ollama">
-                <div class="banner-actions">
-                  <button type="submit" class="small-btn primary-btn">Save LLM Settings</button>
-                  <button type="button" id="llm-detect-btn" class="small-btn">Detect Local Ollama</button>
-                </div>
-              </form>
-            </div>
           </div>
+
+          <div class="setup-box">
+            <h3>Detected Desktop Apps</h3>
+            <div class="apps-grid" id="apps-grid"></div>
+          </div>
+
+          <details class="advanced-section">
+            <summary>Advanced: Cloud Reminders &amp; External LLM</summary>
+            <div class="setup-grid advanced-grid">
+              <div class="setup-box">
+                <h3>Cloud Reminders (When PC Is Off)</h3>
+                <p class="hint-text" id="cloud-setup-status">Cloud fallback unavailable (not configured). Only tasks you mark as Cloud sync when enabled. Email API keys and WhatsApp tokens stay server-side in cloud/server.js.</p>
+                <form id="cloud-form" class="llm-form">
+                  <div class="setup-row">
+                    <label for="cloud-toggle"><strong>Enable Cloud Sync</strong></label>
+                    <button type="button" id="cloud-toggle" class="switch-btn" role="switch" aria-checked="false">
+                      <span class="led-dot" aria-hidden="true"></span>
+                      <span id="cloud-state-label">OFF</span>
+                    </button>
+                  </div>
+                  <label class="field-label" for="cloud-endpoint-input">Cloud Scheduler URL (HTTPS or localhost)</label>
+                  <input id="cloud-endpoint-input" type="url" placeholder="http://127.0.0.1:8787">
+                  <label class="field-label" for="cloud-token-input">Sync Bearer Token (DESKMATE_CLOUD_SECRET)</label>
+                  <input id="cloud-token-input" type="password" placeholder="Optional bearer token">
+                  <label class="field-label" for="cloud-email-input">Email Recipient (Primary, uses server Resend key)</label>
+                  <input id="cloud-email-input" type="email" placeholder="student@example.com">
+                  <label class="field-label" for="cloud-wa-input">Official WhatsApp Phone (Optional E.164)</label>
+                  <input id="cloud-wa-input" type="text" placeholder="+9198XXXXXXXX">
+                  <label class="cloud-optin-check">
+                    <input id="cloud-wa-optin" type="checkbox">
+                    <span>I explicitly opt in to official WhatsApp template reminders (requires Meta Business verification &amp; template fees)</span>
+                  </label>
+                  <div class="banner-actions">
+                    <button type="submit" class="small-btn primary-btn">Save Cloud Settings</button>
+                    <button type="button" id="cloud-sync-btn" class="small-btn">Sync Now</button>
+                  </div>
+                </form>
+              </div>
+
+              <div class="setup-box">
+                <h3>Assistant Chat &amp; Intent LLM (Optional Override)</h3>
+                <p class="hint-text" id="llm-status-hint">Off by default. Prefers a local Ollama endpoint; external providers only run when explicitly configured (typed/transcribed text only, never raw audio).</p>
+                <form id="llm-form" class="llm-form">
+                  <div class="setup-row">
+                    <label for="llm-toggle"><strong>Enable LLM Chat / Fallback</strong></label>
+                    <button type="button" id="llm-toggle" class="switch-btn" role="switch" aria-checked="false">
+                      <span class="led-dot" aria-hidden="true"></span>
+                      <span id="llm-state-label">OFF</span>
+                    </button>
+                  </div>
+                  <label class="field-label" for="llm-endpoint-input">Endpoint (Local Ollama or HTTPS Chat Completions)</label>
+                  <input id="llm-endpoint-input" type="url" placeholder="http://127.0.0.1:11434/api/generate">
+                  <label class="field-label" for="llm-model-input">Model</label>
+                  <input id="llm-model-input" type="text" placeholder="llama3.2:3b">
+                  <label class="field-label" for="llm-apikey-input">Optional API Key (Session memory only)</label>
+                  <input id="llm-apikey-input" type="password" placeholder="Blank for local Ollama">
+                  <div class="banner-actions">
+                    <button type="submit" class="small-btn primary-btn">Save LLM Settings</button>
+                    <button type="button" id="llm-detect-btn" class="small-btn">Detect Local Ollama</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </details>
         </section>
       </div>
     </main>
+  </div>
+
+  <div class="modal-backdrop" id="help-modal" hidden role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+    <section class="help-card modal-card" id="help-card">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title" id="help-modal-title">Supported Commands (Hindi / Hinglish / English)</h2>
+          <p class="panel-subtitle">Validated local routing — no arbitrary shell commands from speech or text.</p>
+        </div>
+        <button type="button" id="help-close" class="small-btn">Close</button>
+      </div>
+      <div class="help-grid">
+        <div class="help-group">
+          <h3>Tasks &amp; Reminders (IST)</h3>
+          <ul>
+            <li><code>Aaj mere kya tasks hain?</code></li>
+            <li><code>Mera pending kaam bata</code></li>
+            <li><code>RiRI, DBMS revision shaam 6 baje yaad dila dena</code></li>
+            <li><code>Complete DBMS revision</code></li>
+          </ul>
+        </div>
+        <div class="help-group">
+          <h3>Browsers, YouTube &amp; Notes</h3>
+          <ul>
+            <li><code>Brave kholo aur YouTube par lo-fi music search karo</code></li>
+            <li><code>Chrome mein HTML form tutorials search karo</code></li>
+            <li><code>Normalization par note save karo</code></li>
+            <li><code>Play music</code> (opens YouTube results)</li>
+          </ul>
+        </div>
+        <div class="help-group">
+          <h3>Apps, Media &amp; Time</h3>
+          <ul>
+            <li><code>Open Calculator</code> / <code>Terminal kholo</code></li>
+            <li><code>Pause music</code> / <code>Next track</code></li>
+            <li><code>What time is it?</code> / <code>Aaj ki date kya hai?</code></li>
+            <li><code>Delete all notes</code> (asks confirmation)</li>
+          </ul>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script type="module" src="./app.mjs"></script>

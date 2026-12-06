@@ -49,6 +49,10 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -61,13 +65,14 @@ select:focus-visible {
 }
 
 .app-shell {
-  max-width: 1080px;
+  width: 100%;
+  max-width: 1420px;
   margin: 0 auto;
-  padding: 16px 20px 28px;
+  padding: 16px 26px 26px;
   display: flex;
   flex-direction: column;
   gap: 15px;
-  animation: deskReveal 260ms ease-out both;
+  animation: deskReveal 220ms ease-out both;
 }
 
 @keyframes deskReveal {
@@ -260,9 +265,101 @@ select:focus-visible {
 }
 
 .desk-main {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 980px) {
+  .desk-main.is-desk-view {
+    grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.92fr);
+  }
+}
+
+.conversation-feed {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--paper);
+  border: 1.5px solid var(--border);
+  border-radius: 3px;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 8px;
+}
+
+.convo-turn {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(29, 28, 26, 0.12);
+}
+
+.convo-turn:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.convo-role {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+  padding-top: 2px;
+}
+
+.convo-role.is-assistant {
+  color: var(--tomato-dark);
+}
+
+.convo-text {
+  word-break: break-word;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(29, 28, 26, 0.48);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.modal-card {
+  width: min(820px, 100%);
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.advanced-section {
+  border: 1.5px solid rgba(29, 28, 26, 0.35);
+  border-radius: 3px;
+  background: var(--paper);
+  padding: 10px 12px;
+}
+
+.advanced-section summary {
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.advanced-grid {
+  margin-top: 12px;
+}
+
+.panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .console-deck {

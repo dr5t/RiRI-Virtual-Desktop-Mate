@@ -96,13 +96,14 @@ Verified `package.json` scripts:
 | Command | Purpose |
 | --- | --- |
 | `npm install` | Installs Node dependencies and Electron runtime |
-| `npm run setup:models` | Downloads `silero_vad.onnx` (~632 KB), `sherpa-onnx-whisper-base` (~442 MB extracted), and `sherpa-onnx-whisper-small` (~1.3 GB extracted) into `models/` (~1.7 GB total) |
+| `npm run setup:models` | Downloads `silero_vad.onnx` (~632 KB), `sherpa-onnx-whisper-base` (~442 MB extracted), and `sherpa-onnx-whisper-small` (~1.3 GB extracted) into `models/` (~1.7 GB total). Optional: `npm run setup:models -- llm` pre-downloads `qwen2.5-1.5b-instruct-q4_k_m.gguf` (1.04 GiB) |
 | `npm start` / `npm run dev` | Starts DeskMate desktop app via Electron |
 | `npm run cloud` | Starts the optional `cloud/server.js` HTTP + SQLite reminder server |
 | `npm test` | Runs `node --test tests/*.test.mjs` (`deskmate.test.mjs` + `security.test.mjs`) |
-| `npm run package:mac` | Builds unpacked macOS bundle in `dist/` (`electron-builder --mac dir`) |
-| `npm run package:win` | Builds unpacked Windows x64 bundle in `dist/` (`electron-builder --win dir --x64`) |
-| `npm run package:linux` | Builds unpacked Linux x64 bundle in `dist/` (`electron-builder --linux dir --x64`) |
+| `npm run package:mac` | Builds macOS Apple Silicon DMG and ZIP (`DeskMate-1.0.0-mac-arm64.dmg` / `.zip`) in `dist/` |
+| `npm run package:mac:x64` | Builds macOS Intel x64 DMG and ZIP in `dist/` (requires Intel macOS or x64 CI runner) |
+| `npm run package:win` | Builds Windows x64 NSIS installer (`.exe`) in `dist/` (native Windows host or CI runner) |
+| `npm run package:linux` | Builds Linux x64 AppImage and DEB in `dist/` (native Linux host or CI runner) |
 
 On npm 11+, if Electron postinstall scripts were skipped, approve scripts (`npm install-scripts approve electron`) or extract Electron into `node_modules/electron/dist` with `node_modules/electron/path.txt`.
 
@@ -166,9 +167,10 @@ EMAIL_FROM="DeskMate <reminders@your-domain.example>"
 
 | Platform / Scope | Build Status | Runtime Verification Status |
 | --- | --- | --- |
-| macOS ARM64 (`darwin-arm64`) | Built (`dist/mac-arm64/DeskMate.app`) | **Partially Verified Live**: headless launch, tray `--launched-at-login`, Hindi TTS voice detection, synthesized speech tests, and local SQLite sweep tested. **Unverified**: physical microphone wake/command capture (TCC returned `NotAllowedError` / `denied` in headless session). |
-| Windows x64 / arm64 | Unpacked builds in `dist/` | **Build Only — Untested Live**: OS adapters implemented (`src/main/adapters/win32.js`), live runtime not executed on Windows. |
-| Linux x64 / arm64 | Unpacked builds in `dist/` | **Build Only — Untested Live**: OS adapters implemented (`src/main/adapters/linux.js`), live runtime not executed on Linux. |
+| macOS ARM64 (`darwin-arm64`) | Built locally: `dist/DeskMate-1.0.0-mac-arm64.dmg` (155 MB), `dist/DeskMate-1.0.0-mac-arm64.zip` (151 MB), `dist/mac-arm64/DeskMate.app` (unsigned) | **Verified Partially Live**: packaged `.app` tray launch, 1440×900 responsive two-column UI, modal Help, tab switching, local Qwen 2.5 1.5B Metal inference, Hindi TTS detection, synthesized speech tests, and local SQLite sweep tested. **Unverified**: physical hardware microphone capture (TCC returned `NotAllowedError` / `denied` in headless session). |
+| macOS Intel x64 (`darwin-x64`) | Configured via `.github/workflows/release-packages.yml` (`package:mac:x64`) | **CI Target — Untested Live**: needs Intel macOS runner so `sherpa-onnx-darwin-x64` and `@node-llama-cpp/mac-x64` native bindings match. |
+| Windows x64 | Configured via `.github/workflows/release-packages.yml` (`package:win` -> NSIS `.exe`) | **CI Target — Untested Live**: native NSIS installer must build on Windows so `sherpa-onnx-win-x64` and `@node-llama-cpp/win-x64` native binaries match; live runtime not tested here. |
+| Linux x64 | Configured via `.github/workflows/release-packages.yml` (`package:linux` -> `.AppImage`, `.deb`) | **CI Target — Untested Live**: native Linux build must run on Linux x64 so `sherpa-onnx-linux-x64` and `@node-llama-cpp/linux-x64` native binaries match; live runtime not tested here. |
 | Synthetic Speech Benchmarks | `tests/deskmate.test.mjs` | **Limited Samples Only**: verified against macOS `say` voices (`Aman`, `Tara`, `Samantha`, `Rishi`, `Lekha`) — not a broad real-microphone accuracy guarantee. |
 
 ---
@@ -176,7 +178,10 @@ EMAIL_FROM="DeskMate <reminders@your-domain.example>"
 ## ![Testing and Troubleshooting](assets/icons/limits.svg) Testing, Packaging, Troubleshooting, and License
 
 - **Tests**: Run `npm test` to execute both `tests/deskmate.test.mjs` and `tests/security.test.mjs`. Local synthetic speech tests require macOS `say` / `afconvert` and downloaded models in `models/`.
-- **Packaging**: Run `npm run package:mac`, `npm run package:win`, or `npm run package:linux` to generate unpacked targets under `dist/`.
+- **Packaging & Installing**:
+  - Large models (`models/whisper/` ~1.7 GB and `models/llm/` ~1.04 GiB) stay outside all installers (`package.json` `build.files`) while native addons (`sherpa-onnx*`, `@node-llama-cpp*`) are unpacked via `asarUnpack`.
+  - **macOS (Apple Silicon)**: Run `npm run package:mac`, open `dist/DeskMate-1.0.0-mac-arm64.dmg` (or unzip `DeskMate-1.0.0-mac-arm64.zip`), drag `DeskMate.app` to Applications, and download models in **Setup** (unsigned local build — Gatekeeper may ask to Allow via Privacy & Security).
+  - **macOS Intel / Windows x64 / Linux x64**: Trigger `.github/workflows/release-packages.yml` (`workflow_dispatch`) or run `npm run package:mac:x64`, `npm run package:win` (`.exe`), or `npm run package:linux` (`.AppImage` / `.deb`) directly on that target OS.
 - **Troubleshooting**:
   - *Models missing / STT disabled*: Run `npm run setup:models` (~1.7 GB extracted in `models/`).
   - *Microphone denied on macOS*: Grant Microphone access to DeskMate / terminal host in System Settings -> Privacy & Security -> Microphone; typed commands stay usable at all times.

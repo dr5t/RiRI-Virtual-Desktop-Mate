@@ -390,10 +390,10 @@ function registerHandlers() {
 function createWindow({ show = true } = {}) {
   mainWindow = new BrowserWindow({
     show,
-    width: 1120,
-    height: 760,
-    minWidth: 720,
-    minHeight: 560,
+    width: 1280,
+    height: 820,
+    minWidth: 820,
+    minHeight: 600,
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
     backgroundColor: '#F4EFE4',
     title: 'DeskMate — Voice Desk',
