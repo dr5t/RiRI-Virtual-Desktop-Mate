@@ -1,21 +1,19 @@
+import { startMicPcmStream } from './micStream.mjs';
+
 export const SUPPORTED_STT_LANGUAGES = new Set(['auto', 'en-IN', 'hi-IN', 'en-US']);
 
 export function resolveRecognitionLang(pref = 'auto') {
   if (pref === 'hi-IN') return 'hi-IN';
   if (pref === 'en-IN') return 'en-IN';
   if (pref === 'en-US') return 'en-US';
-  return 'hi-IN';
-}
-
-export function isSpeechRecognitionAvailable() {
-  return typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  return 'auto';
 }
 
 export function captureOneCommand({
   muted = false,
   lang = 'auto',
   onListeningChange,
-  onInterim,
+  onLevel,
   onTranscript,
   onError
 } = {}) {
@@ -24,95 +22,101 @@ export function captureOneCommand({
     return { started: false, stop() {} };
   }
 
-  const RecognitionCtor =
-    typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
-
-  if (!RecognitionCtor) {
-    const message = 'Speech-to-text is unavailable in this desktop build. Use typed commands below (English, Hinglish, or Hindi).';
-    if (onError) onError({ code: 'UNSUPPORTED', message });
+  const api = typeof window !== 'undefined' ? window.deskmateAPI : null;
+  if (!api?.startCommandCapture) {
+    if (onError) {
+      onError({
+        code: 'UNSUPPORTED',
+        message: 'Offline speech-to-text requires the DeskMate Electron app. Use typed commands below.'
+      });
+    }
     return { started: false, stop() {} };
   }
 
-  const recognition = new RecognitionCtor();
-  recognition.lang = resolveRecognitionLang(lang);
-  recognition.continuous = false;
-  recognition.interimResults = true;
-  recognition.maxAlternatives = 1;
-
   let finished = false;
-  let receivedTranscript = false;
+  let micStream = null;
+  let busyPush = false;
 
-  const finish = () => {
-    if (finished) return;
-    finished = true;
+  const cleanup = () => {
+    if (micStream) {
+      micStream.stop();
+      micStream = null;
+    }
+    if (onLevel) onLevel(0);
     if (onListeningChange) onListeningChange(false);
   };
 
-  recognition.onstart = () => {
-    if (onListeningChange) onListeningChange(true);
-  };
-
-  recognition.onresult = (event) => {
-    let interimText = '';
-    let finalText = '';
-    for (let i = event.resultIndex; i < event.results.length; i += 1) {
-      const piece = event.results[i][0]?.transcript || '';
-      if (event.results[i].isFinal) finalText += piece;
-      else interimText += piece;
+  (async () => {
+    const started = await api.startCommandCapture({ lang: resolveRecognitionLang(lang) });
+    if (!started?.ok) {
+      finished = true;
+      cleanup();
+      if (onError) onError({ code: started?.code || 'MODELS_MISSING', message: started?.message || 'Offline STT unavailable.' });
+      return;
     }
-    if (interimText && onInterim) onInterim(interimText.trim());
-    if (finalText.trim()) {
-      receivedTranscript = true;
-      finish();
-      if (onTranscript) onTranscript(finalText.trim());
-    }
-  };
 
-  recognition.onerror = (event) => {
-    finish();
-    const code = event?.error || 'unknown';
-    const messages = {
-      'not-allowed': 'Microphone permission was denied. Enable mic access in System Settings or use typed commands.',
-      'service-not-allowed': 'Speech-to-text service is blocked in this Electron runtime. Type your command below.',
-      'audio-capture': 'No microphone hardware was detected. Check your mic or type your command below.',
-      network: 'Speech recognition service is unreachable here. Use typed commands below.',
-      'no-speech': 'No speech was detected before the pause. Click Push to Talk or type your command.'
-    };
-    if (onError) {
-      onError({
-        code,
-        message: messages[code] || `Voice input stopped (${code}). Type your command below.`
+    try {
+      if (onListeningChange) onListeningChange(true);
+      micStream = await startMicPcmStream({
+        onLevel,
+        onPcm16k: async (pcm) => {
+          if (finished || busyPush) return;
+          busyPush = true;
+          try {
+            const res = await api.pushCommandAudio(Array.from(pcm));
+            if (res?.done && !finished) {
+              finished = true;
+              cleanup();
+              if (res.text) {
+                if (onTranscript) onTranscript(res.text, res);
+              } else if (onError) {
+                onError({ code: 'no-speech', message: 'No speech detected before the pause. Try again or type a command.' });
+              }
+            }
+          } catch (err) {
+            if (!finished) {
+              finished = true;
+              cleanup();
+              if (onError) onError({ code: 'STT_FAILED', message: err?.message || 'Voice transcription failed.' });
+            }
+          } finally {
+            busyPush = false;
+          }
+        }
       });
-    }
-  };
-
-  recognition.onend = () => {
-    const wasFinished = finished;
-    finish();
-    if (!wasFinished && !receivedTranscript && onError) {
-      onError({ code: 'no-speech', message: 'Listening ended with no command captured. Try again or type a command.' });
-    }
-  };
-
-  try {
-    recognition.start();
-    return {
-      started: true,
-      stop() {
-        try {
-          recognition.stop();
-        } catch {}
-        finish();
+    } catch (err) {
+      finished = true;
+      cleanup();
+      const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
+      if (onError) {
+        onError({
+          code: denied ? 'not-allowed' : 'audio-capture',
+          message: denied
+            ? 'Microphone permission was denied. Enable mic access in System Settings or use typed commands.'
+            : `No microphone hardware detected (${err?.message || 'error'}). Use typed commands below.`
+        });
       }
-    };
-  } catch (err) {
-    finish();
-    if (onError) {
-      onError({
-        code: 'START_FAILED',
-        message: `Could not start voice capture: ${err.message}. Use typed commands below.`
-      });
     }
-    return { started: false, stop() {} };
-  }
+  })();
+
+  return {
+    started: true,
+    async stop() {
+      if (finished) return;
+      finished = true;
+      if (micStream) {
+        micStream.stop();
+        micStream = null;
+      }
+      if (onLevel) onLevel(0);
+      try {
+        const res = await api.finishCommandCapture();
+        if (onListeningChange) onListeningChange(false);
+        if (res?.text && onTranscript) onTranscript(res.text, res);
+        else if (onError) onError({ code: 'no-speech', message: 'No speech captured. Type a command or try again.' });
+      } catch {
+        if (onListeningChange) onListeningChange(false);
+      }
+    }
+  };
 }

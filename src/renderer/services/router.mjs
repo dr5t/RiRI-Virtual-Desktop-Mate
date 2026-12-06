@@ -64,7 +64,7 @@ const DEVANAGARI_KEYWORD_MAP = [
   [/टास्क|काम/g, 'tasks'],
   [/पेंडिंग/g, 'pending'],
   [/बताओ|बता/g, 'bata'],
-  [/हैं/g, 'hain'],
+  [/हैं|है/g, 'hain'],
   [/शाम/g, 'shaam'],
   [/सुबह/g, 'subah'],
   [/दोपहर/g, 'dopahar'],

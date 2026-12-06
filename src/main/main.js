@@ -16,6 +16,7 @@ const {
 } = require('electron');
 const { createStore } = require('./store');
 const { getCloudStatus, syncCloudReminders } = require('./cloudSync');
+const { createSpeechEngine } = require('./speechEngine');
 const {
   getPlatformAdapter,
   openBrowserSearch,
@@ -26,6 +27,7 @@ const {
 let mainWindow = null;
 let tray = null;
 let store = null;
+let speechEngine = null;
 let isQuitting = false;
 
 function isTrustedSender(event) {
@@ -317,6 +319,41 @@ function registerHandlers() {
     return { status };
   });
 
+  ipcMain.handle('deskmate:speech-status', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return speechEngine.getStatus();
+  });
+
+  ipcMain.handle('deskmate:wake-start', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return speechEngine.startWake();
+  });
+
+  ipcMain.handle('deskmate:wake-audio', (event, samples) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return speechEngine.pushWakeAudio(samples);
+  });
+
+  ipcMain.handle('deskmate:wake-stop', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return speechEngine.stopWake();
+  });
+
+  ipcMain.handle('deskmate:stt-start', (event, options) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return speechEngine.startCommand(options || {});
+  });
+
+  ipcMain.handle('deskmate:stt-audio', (event, samples) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return speechEngine.pushCommandAudio(samples);
+  });
+
+  ipcMain.handle('deskmate:stt-stop', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return speechEngine.finishCommand();
+  });
+
   ipcMain.handle('deskmate:set-login-item', (event, enabled) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
     const result = applyStartOnLogin(enabled);
@@ -401,7 +438,15 @@ app.on('before-quit', () => {
 });
 
 app.whenReady().then(() => {
-  store = createStore(path.join(app.getPath('userData'), 'deskmate-data.json'));
+  const userDataDir = app.getPath('userData');
+  store = createStore(path.join(userDataDir, 'deskmate-data.json'));
+  speechEngine = createSpeechEngine({
+    searchDirs: [
+      process.env.DESKMATE_MODELS_DIR,
+      path.join(__dirname, '..', '..', 'models'),
+      path.join(userDataDir, 'models')
+    ]
+  });
   registerHandlers();
   createTray();
   createWindow({ show: !launchedHiddenAtLogin() });

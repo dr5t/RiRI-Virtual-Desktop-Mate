@@ -704,9 +704,13 @@ async function captureSingleSpokenCommand() {
     } catch {}
   }
 
+  await wakeController.pauseForCommand();
   state.listeningSession = startListening({
     muted: state.settings.micMuted,
     lang: state.settings.speechLang || 'auto',
+    onLevel: (level) => {
+      els.micLevelFill.style.width = `${Math.round(level * 100)}%`;
+    },
     onListeningChange: (listening) => {
       if (listening) {
         setMode('listening');
@@ -714,9 +718,6 @@ async function captureSingleSpokenCommand() {
       } else {
         state.listeningSession = null;
       }
-    },
-    onInterim: (interim) => {
-      els.lastTranscript.textContent = `${interim}...`;
     },
     onTranscript: async (transcript) => {
       state.listeningSession = null;
@@ -1139,6 +1140,10 @@ async function init() {
 
   if (state.settings.micMuted) await wakeController.setMuted(true);
   if (state.settings.handsFreeWake) await wakeController.setEnabled(true);
+  else if (window.deskmateAPI?.getSpeechStatus) {
+    const speechInfo = await window.deskmateAPI.getSpeechStatus();
+    els.wakeStatusText.textContent = speechInfo.message;
+  }
 }
 
 init();

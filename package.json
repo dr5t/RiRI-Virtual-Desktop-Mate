@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node -e \"delete process.env.ELECTRON_RUN_AS_NODE; require('node:child_process').spawn(require('electron'), ['.'], { stdio: 'inherit' }).on('exit', c => process.exit(c ?? 0))\"",
     "dev": "npm start",
+    "setup:models": "node scripts/setup-models.js",
     "cloud": "node cloud/server.js",
     "test": "node --test tests/*.test.mjs",
     "package:mac": "electron-builder --mac dir",
@@ -56,5 +57,8 @@
   "devDependencies": {
     "electron": "^35.1.5",
     "electron-builder": "^26.0.12"
+  },
+  "dependencies": {
+    "sherpa-onnx-node": "^2.0.3"
   }
 }
