@@ -1,0 +1,43 @@
+{
+  "name": "deskmate",
+  "version": "1.0.0",
+  "description": "DeskMate editorial voice desk virtual assistant built with Electron",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "node -e \"delete process.env.ELECTRON_RUN_AS_NODE; require('node:child_process').spawn(require('electron'), ['.'], { stdio: 'inherit' }).on('exit', c => process.exit(c ?? 0))\"",
+    "dev": "npm start",
+    "test": "node --test tests/*.test.mjs",
+    "package:mac": "electron-builder --mac dir",
+    "package": "electron-builder --mac"
+  },
+  "keywords": [
+    "deskmate",
+    "electron",
+    "desktop-assistant",
+    "college-project"
+  ],
+  "author": "Shaurya Tiwari",
+  "license": "MIT",
+  "build": {
+    "appId": "com.deskmate.assistant",
+    "productName": "DeskMate",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dir"
+      ]
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  }
+}

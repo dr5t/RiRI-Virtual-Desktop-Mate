@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;">
+  <title>DeskMate — Voice Desk</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="console-topbar">
+      <div class="brand-cluster">
+        <span class="brand-badge" aria-hidden="true">DM</span>
+        <div class="brand-titles">
+          <h1 class="brand-name">DeskMate</h1>
+          <p class="brand-sub">EDITORIAL VOICE DESK // LOCAL CONSOLE</p>
+        </div>
+      </div>
+
+      <nav class="desk-nav" aria-label="Workspace sections">
+        <button type="button" class="nav-tab is-active" data-view="desk">Desk</button>
+        <button type="button" class="nav-tab" data-view="tasks">Tasks <span class="nav-count" id="nav-task-count">0</span></button>
+        <button type="button" class="nav-tab" data-view="notes">Notes <span class="nav-count" id="nav-note-count">0</span></button>
+        <button type="button" class="nav-tab" data-view="history">Log <span class="nav-count" id="nav-log-count">0</span></button>
+      </nav>
+
+      <div class="topbar-controls">
+        <div class="clock-readout" aria-label="Local clock">
+          <span class="clock-time" id="live-clock">--:--:--</span>
+          <span class="clock-date" id="live-date">---</span>
+        </div>
+
+        <button
+          type="button"
+          id="spoken-toggle"
+          class="switch-btn is-on"
+          role="switch"
+          aria-checked="true"
+          title="Toggle spoken replies"
+        >
+          <span class="led-dot" aria-hidden="true"></span>
+          <span class="switch-label">Spoken Replies: <strong id="spoken-state">ON</strong></span>
+        </button>
+
+        <button type="button" id="help-toggle" class="icon-btn" aria-expanded="false">Help</button>
+      </div>
+    </header>
+
+    <main class="desk-main">
+      <section class="console-deck" aria-label="Voice and command console">
+        <div class="deck-header">
+          <div class="signal-strip">
+            <span class="status-pill" id="console-mode-pill">READY</span>
+            <span class="station-tag">CH-01 // RULE PARSER + OS LAUNCHER</span>
+          </div>
+          <div class="equalizer" id="equalizer" aria-hidden="true">
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+          </div>
+        </div>
+
+        <div class="deck-core">
+          <button type="button" id="mic-button" class="mic-trigger" aria-pressed="false">
+            <span class="mic-ring" aria-hidden="true"></span>
+            <span class="mic-icon-wrap" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <rect x="8.5" y="2.5" width="7" height="11" rx="3.5" fill="currentColor"/>
+                <path d="M5 12.5C5 16.37 8.13 19.5 12 19.5C15.87 19.5 19 16.37 19 12.5" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
+                <line x1="12" y1="19.5" x2="12" y2="22" stroke="currentColor" stroke-width="2"/>
+                <line x1="8.5" y1="22" x2="15.5" y2="22" stroke="currentColor" stroke-width="2"/>
+              </svg>
+            </span>
+            <span class="mic-text" id="mic-label">Push to Talk</span>
+          </button>
+
+          <div class="console-readout">
+            <div class="transcript-line">
+              <span class="readout-label">INPUT</span>
+              <span class="readout-value" id="last-transcript">Click Push to Talk for one spoken command, or type below.</span>
+            </div>
+            <div class="status-banner" id="status-banner" role="status" aria-live="polite">
+              <div class="status-copy">
+                <span class="readout-label">STATUS</span>
+                <span id="status-message">Console ready. All notes, tasks, and history stay on this device.</span>
+              </div>
+              <button type="button" id="fallback-browser-btn" class="fallback-btn" hidden>Open in Default Browser</button>
+            </div>
+          </div>
+        </div>
+
+        <form id="command-form" class="command-bar">
+          <label class="sr-only" for="command-input">Command input</label>
+          <span class="prompt-glyph" aria-hidden="true">&gt;_</span>
+          <input
+            id="command-input"
+            type="text"
+            autocomplete="off"
+            placeholder='Type a command: "Open Brave and search YouTube for lo-fi study music"'
+          >
+          <button type="submit" class="run-btn">Run</button>
+        </form>
+
+        <div class="deck-footer">
+          <div class="browser-strip">
+            <span class="strip-label">BROWSER</span>
+            <div class="browser-pills" id="browser-pills" role="group" aria-label="Preferred browser"></div>
+          </div>
+
+          <div class="examples-strip">
+            <span class="strip-label">TRY</span>
+            <div class="example-chips" id="example-chips">
+              <button type="button" class="chip-btn" data-cmd="Open Brave and search YouTube for lo-fi study music">YouTube in Brave</button>
+              <button type="button" class="chip-btn" data-cmd="Search YouTube for Arijit Singh in Chrome">YouTube in Chrome</button>
+              <button type="button" class="chip-btn" data-cmd="Open Chrome and search for HTML form tutorials">Web Search in Chrome</button>
+              <button type="button" class="chip-btn" data-cmd="Save a note about normalization">Save Note</button>
+              <button type="button" class="chip-btn" data-cmd="Remind me to finish DBMS at 6:30 PM">Remind DBMS 6:30 PM</button>
+              <button type="button" class="chip-btn" data-cmd="What time is it?">Current Time</button>
+              <button type="button" class="chip-btn" data-cmd="Show today's tasks">Today's Tasks</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="help-card" id="help-card" hidden aria-label="Supported commands guide">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Supported Commands</h2>
+            <p class="panel-subtitle">Local deterministic parsing — no cloud AI or API key required.</p>
+          </div>
+          <button type="button" id="help-close" class="small-btn">Close</button>
+        </div>
+        <div class="help-grid">
+          <div class="help-group">
+            <h3>Browser &amp; YouTube</h3>
+            <ul>
+              <li><code>Open Brave and search YouTube for lo-fi study music</code></li>
+              <li><code>Search YouTube for Arijit Singh in Chrome</code></li>
+              <li><code>Open Chrome and search for HTML form tutorials</code></li>
+              <li><code>Play study music</code> (opens YouTube results)</li>
+            </ul>
+          </div>
+          <div class="help-group">
+            <h3>Notes &amp; Reminders</h3>
+            <ul>
+              <li><code>Save a note about normalization</code></li>
+              <li><code>Remind me to finish DBMS at 6:30 PM</code></li>
+              <li><code>Remind me in 15 minutes to stretch</code></li>
+              <li><code>Add task review OS notes at 9 PM</code></li>
+            </ul>
+          </div>
+          <div class="help-group">
+            <h3>Desk Utilities</h3>
+            <ul>
+              <li><code>What time is it?</code> / <code>What is today's date?</code></li>
+              <li><code>Show today's tasks</code></li>
+              <li><code>Search for binary search trees</code></li>
+              <li><code>Help</code></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <div class="workspace-grid" id="workspace-grid">
+        <section class="panel-card" id="tasks-panel" aria-label="Today's board">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Today’s Board</h2>
+              <p class="panel-subtitle">Due reminders trigger a desktop notice only while DeskMate is open.</p>
+            </div>
+            <div class="filter-group" role="group" aria-label="Filter tasks">
+              <button type="button" class="filter-btn is-active" data-filter="all">All</button>
+              <button type="button" class="filter-btn" data-filter="pending">Pending</button>
+              <button type="button" class="filter-btn" data-filter="done">Done</button>
+            </div>
+          </div>
+
+          <form id="task-form" class="inline-form">
+            <label class="sr-only" for="task-title-input">Task title</label>
+            <input id="task-title-input" type="text" placeholder="Task title (e.g. Finish DBMS lab)" required>
+            <label class="sr-only" for="task-time-input">Reminder time</label>
+            <input id="task-time-input" class="time-input" type="text" placeholder="6:30 PM or in 15m">
+            <button type="submit" class="small-btn primary-btn">Add</button>
+          </form>
+
+          <ul class="item-list" id="tasks-list"></ul>
+          <div class="empty-state" id="tasks-empty" hidden>
+            No tasks on Today’s board yet. Add one above or say “Remind me to finish DBMS at 6:30 PM.”
+          </div>
+        </section>
+
+        <section class="panel-card" id="notes-panel" aria-label="Desk notes">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Scratch Notes</h2>
+              <p class="panel-subtitle">Saved locally on your machine between sessions.</p>
+            </div>
+            <span class="count-tag" id="notes-total-tag">0 saved</span>
+          </div>
+
+          <form id="note-form" class="note-form">
+            <label class="sr-only" for="note-input">Write a note</label>
+            <textarea id="note-input" rows="2" placeholder="Write a study note or snippet..." required></textarea>
+            <div class="note-form-actions">
+              <span class="hint-text">Or command: “Save a note about normalization”</span>
+              <button type="submit" class="small-btn primary-btn">Save Note</button>
+            </div>
+          </form>
+
+          <ul class="item-list" id="notes-list"></ul>
+          <div class="empty-state" id="notes-empty" hidden>
+            No notes saved yet. Capture one here or via the console.
+          </div>
+        </section>
+
+        <section class="panel-card history-panel" id="history-panel" aria-label="Command log">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Command Log</h2>
+              <p class="panel-subtitle">Recent voice and typed commands with real execution status.</p>
+            </div>
+            <button type="button" id="clear-history-btn" class="small-btn">Clear Log</button>
+          </div>
+
+          <ul class="history-list" id="history-list"></ul>
+          <div class="empty-state" id="history-empty" hidden>
+            No commands run yet. Try clicking any chip above or typing a command.
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>
