@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('deskmateAPI', {
   loadState: () => ipcRenderer.invoke('deskmate:load-state'),
   saveNote: (payload) => ipcRenderer.invoke('deskmate:save-note', payload),
   deleteNote: (id) => ipcRenderer.invoke('deskmate:delete-note', id),
+  clearNotes: () => ipcRenderer.invoke('deskmate:clear-notes'),
   createTask: (payload) => ipcRenderer.invoke('deskmate:create-task', payload),
   toggleTask: (id) => ipcRenderer.invoke('deskmate:toggle-task', id),
   deleteTask: (id) => ipcRenderer.invoke('deskmate:delete-task', id),
@@ -12,7 +13,19 @@ contextBridge.exposeInMainWorld('deskmateAPI', {
   pushHistory: (entry) => ipcRenderer.invoke('deskmate:push-history', entry),
   clearHistory: () => ipcRenderer.invoke('deskmate:clear-history'),
   getAvailableBrowsers: () => ipcRenderer.invoke('deskmate:get-browsers'),
+  getAvailableApps: () => ipcRenderer.invoke('deskmate:get-apps'),
   openBrowserSearch: (payload) => ipcRenderer.invoke('deskmate:open-browser-search', payload),
+  openApp: (appName) => ipcRenderer.invoke('deskmate:open-app', appName),
+  controlMedia: (action) => ipcRenderer.invoke('deskmate:media-control', action),
   showNotification: (payload) => ipcRenderer.invoke('deskmate:notify', payload),
-  checkMicPermission: () => ipcRenderer.invoke('deskmate:check-mic-permission')
+  checkMicPermission: () => ipcRenderer.invoke('deskmate:check-mic-permission'),
+  setStartOnLogin: (enabled) => ipcRenderer.invoke('deskmate:set-login-item', Boolean(enabled)),
+  getSystemStatus: () => ipcRenderer.invoke('deskmate:get-system-status'),
+  showWindow: () => ipcRenderer.invoke('deskmate:show-window'),
+  onTrayAction: (handler) => {
+    if (typeof handler !== 'function') return () => {};
+    const listener = (_event, payload) => handler(payload);
+    ipcRenderer.on('deskmate:tray-action', listener);
+    return () => ipcRenderer.removeListener('deskmate:tray-action', listener);
+  }
 });

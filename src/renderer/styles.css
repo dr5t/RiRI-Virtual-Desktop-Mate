@@ -236,6 +236,10 @@ textarea:focus-visible {
   background: var(--acid);
 }
 
+.switch-btn.is-alert .led-dot {
+  background: var(--tomato);
+}
+
 .desk-main {
   display: flex;
   flex-direction: column;
@@ -249,7 +253,7 @@ textarea:focus-visible {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 .deck-header {
@@ -280,11 +284,7 @@ textarea:focus-visible {
   color: var(--acid-ink);
 }
 
-.status-pill.is-listening {
-  background: var(--tomato);
-  color: var(--paper-card);
-}
-
+.status-pill.is-listening,
 .status-pill.is-error {
   background: var(--tomato);
   color: var(--paper-card);
@@ -293,6 +293,11 @@ textarea:focus-visible {
 .status-pill.is-speaking {
   background: var(--ink);
   color: var(--acid);
+}
+
+.status-pill.is-wake {
+  background: var(--paper-well);
+  color: var(--ink);
 }
 
 .station-tag {
@@ -355,6 +360,52 @@ textarea:focus-visible {
   to {
     height: 14px;
   }
+}
+
+.wake-strip {
+  background: var(--paper);
+  border: 1.5px solid var(--border);
+  border-radius: 3px;
+  padding: 9px 11px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wake-controls-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wake-meter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.wake-status-text {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.mic-level-track {
+  width: 84px;
+  height: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--paper-card);
+  overflow: hidden;
+}
+
+.mic-level-fill {
+  width: 0%;
+  height: 100%;
+  background: var(--acid);
+  transition: width 90ms linear;
 }
 
 .deck-core {
@@ -503,6 +554,12 @@ textarea:focus-visible {
   gap: 10px;
 }
 
+.banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .fallback-btn {
   background: var(--tomato);
   color: var(--paper-card);
@@ -594,14 +651,16 @@ textarea:focus-visible {
 }
 
 .browser-pills,
-.example-chips {
+.example-chips,
+.apps-grid {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
 .browser-pill,
-.chip-btn {
+.chip-btn,
+.app-pill {
   background: var(--paper);
   border: 1.5px solid var(--border);
   border-radius: 3px;
@@ -615,12 +674,14 @@ textarea:focus-visible {
 }
 
 .browser-pill:hover,
-.chip-btn:hover {
+.chip-btn:hover,
+.app-pill:hover {
   background: var(--paper-well);
 }
 
 .browser-pill:active,
-.chip-btn:active {
+.chip-btn:active,
+.app-pill:active {
   transform: translate(1px, 1px);
 }
 
@@ -637,11 +698,13 @@ textarea:focus-visible {
   background: transparent;
 }
 
-.browser-pill.is-available .browser-dot {
+.browser-pill.is-available .browser-dot,
+.app-pill.is-available .browser-dot {
   background: var(--acid);
 }
 
-.browser-pill.is-unavailable {
+.browser-pill.is-unavailable,
+.app-pill.is-unavailable {
   color: var(--ink-muted);
 }
 
@@ -656,22 +719,28 @@ textarea:focus-visible {
   gap: 12px;
 }
 
-.help-grid {
+.help-grid,
+.setup-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 12px;
 }
 
-.help-group {
+.help-group,
+.setup-box {
   background: var(--paper);
   border: 1px solid rgba(29, 28, 26, 0.25);
-  padding: 10px 12px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.help-group h3 {
-  margin: 0 0 6px;
+.help-group h3,
+.setup-box h3 {
+  margin: 0;
   font-family: var(--font-serif);
-  font-size: 14px;
+  font-size: 14.5px;
 }
 
 .help-group ul {
@@ -689,6 +758,34 @@ textarea:focus-visible {
   padding: 1px 4px;
 }
 
+.setup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.llm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.llm-form input {
+  background: var(--paper-card);
+  border: 1.5px solid var(--border);
+  border-radius: 3px;
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
 .workspace-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -699,7 +796,8 @@ textarea:focus-visible {
   grid-template-columns: 1fr;
 }
 
-.history-panel {
+.history-panel,
+.setup-panel {
   grid-column: 1 / -1;
 }
 
@@ -796,6 +894,7 @@ textarea:focus-visible {
 }
 
 .hint-text {
+  margin: 0;
   font-size: 11.5px;
   color: var(--ink-muted);
 }

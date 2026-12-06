@@ -1,18 +1,28 @@
 import {
   parseCommand,
+  validateIntent,
   startListening,
   speakResponse,
+  speakAndWait,
+  playListeningCue,
+  createWakeWordController,
+  proposeIntentWithLLM,
   executeCommand,
   openBrowserSearch,
+  openApp,
+  controlMedia,
   getAvailableBrowsers,
+  getAvailableApps,
   saveNote,
   deleteNote,
+  clearNotes,
   createReminder,
   listTasks,
   completeTask,
   deleteTask,
   saveSettings,
   updateCommandHistory,
+  clearHistory,
   parseDueTime,
   formatDueTime
 } from './assistant.mjs';
@@ -22,20 +32,31 @@ const state = {
   tasks: [],
   history: [],
   browsers: [],
+  apps: [],
+  system: { platform: 'darwin', trayActive: true, loginSupported: true, openAtLogin: false },
   settings: {
     spokenReplies: true,
-    preferredBrowser: 'default'
+    preferredBrowser: 'default',
+    handsFreeWake: false,
+    micMuted: false,
+    startOnLogin: false,
+    llmEnabled: false,
+    llmEndpoint: 'http://127.0.0.1:11434/api/generate',
+    llmModel: 'llama3.2:3b'
   },
   activeView: 'desk',
   taskFilter: 'all',
   listeningSession: null,
   fallbackSearch: null,
+  pendingConfirmation: null,
+  wakePaused: false,
   sessionStartMs: Date.now()
 };
 
 const els = {
   liveClock: document.getElementById('live-clock'),
   liveDate: document.getElementById('live-date'),
+  platformTag: document.getElementById('platform-tag'),
   navTabs: Array.from(document.querySelectorAll('.nav-tab')),
   navTaskCount: document.getElementById('nav-task-count'),
   navNoteCount: document.getElementById('nav-note-count'),
@@ -47,11 +68,21 @@ const els = {
   helpCard: document.getElementById('help-card'),
   consoleModePill: document.getElementById('console-mode-pill'),
   equalizer: document.getElementById('equalizer'),
+  wakeToggle: document.getElementById('wake-toggle'),
+  wakeStateLabel: document.getElementById('wake-state-label'),
+  wakePauseBtn: document.getElementById('wake-pause-btn'),
+  muteToggle: document.getElementById('mute-toggle'),
+  muteStateLabel: document.getElementById('mute-state-label'),
+  testWakeBtn: document.getElementById('test-wake-btn'),
+  wakeStatusText: document.getElementById('wake-status-text'),
+  micLevelFill: document.getElementById('mic-level-fill'),
   micButton: document.getElementById('mic-button'),
   micLabel: document.getElementById('mic-label'),
   lastTranscript: document.getElementById('last-transcript'),
   statusBanner: document.getElementById('status-banner'),
   statusMessage: document.getElementById('status-message'),
+  confirmActionBtn: document.getElementById('confirm-action-btn'),
+  cancelActionBtn: document.getElementById('cancel-action-btn'),
   fallbackBrowserBtn: document.getElementById('fallback-browser-btn'),
   commandForm: document.getElementById('command-form'),
   commandInput: document.getElementById('command-input'),
@@ -61,6 +92,18 @@ const els = {
   tasksPanel: document.getElementById('tasks-panel'),
   notesPanel: document.getElementById('notes-panel'),
   historyPanel: document.getElementById('history-panel'),
+  setupPanel: document.getElementById('setup-panel'),
+  setupOsTag: document.getElementById('setup-os-tag'),
+  loginToggle: document.getElementById('login-toggle'),
+  loginStateLabel: document.getElementById('login-state-label'),
+  loginStatusHint: document.getElementById('login-status-hint'),
+  trayBadge: document.getElementById('tray-badge'),
+  llmForm: document.getElementById('llm-form'),
+  llmToggle: document.getElementById('llm-toggle'),
+  llmStateLabel: document.getElementById('llm-state-label'),
+  llmEndpointInput: document.getElementById('llm-endpoint-input'),
+  llmModelInput: document.getElementById('llm-model-input'),
+  appsGrid: document.getElementById('apps-grid'),
   filterBtns: Array.from(document.querySelectorAll('.filter-btn')),
   taskForm: document.getElementById('task-form'),
   taskTitleInput: document.getElementById('task-title-input'),
@@ -77,6 +120,28 @@ const els = {
   clearHistoryBtn: document.getElementById('clear-history-btn')
 };
 
+const wakeController = createWakeWordController({
+  onWakeDetected: async ({ trailingCommand }) => {
+    await triggerWakeActivation(trailingCommand);
+  },
+  onStateChange: ({ status, detail }) => {
+    els.wakeStatusText.textContent = detail;
+    if (!state.listeningSession && !els.consoleModePill.classList.contains('is-error')) {
+      if (status === 'listening-wake') setMode('wake');
+      else if (status === 'off' || status === 'paused' || status === 'muted') setMode('ready');
+    }
+    renderWakeControls();
+  },
+  onLevel: (level) => {
+    els.micLevelFill.style.width = `${Math.round(level * 100)}%`;
+  },
+  onError: async (err) => {
+    state.settings = await saveSettings({ handsFreeWake: false });
+    renderWakeControls();
+    setStatus(err.message, { ok: false });
+  }
+});
+
 function updateClock() {
   const now = new Date();
   els.liveClock.textContent = now.toLocaleTimeString([], {
@@ -92,7 +157,7 @@ function updateClock() {
 }
 
 function setMode(mode) {
-  els.consoleModePill.classList.remove('is-listening', 'is-error', 'is-speaking');
+  els.consoleModePill.classList.remove('is-listening', 'is-error', 'is-speaking', 'is-wake');
   els.equalizer.classList.remove('is-active', 'is-speaking');
   els.micButton.classList.remove('is-listening');
   els.micButton.setAttribute('aria-pressed', 'false');
@@ -115,6 +180,13 @@ function setMode(mode) {
     return;
   }
 
+  if (mode === 'wake') {
+    els.consoleModePill.textContent = 'WAKE ARMED';
+    els.consoleModePill.classList.add('is-wake');
+    els.micLabel.textContent = 'Push to Talk';
+    return;
+  }
+
   if (mode === 'error') {
     els.consoleModePill.textContent = 'CHECK';
     els.consoleModePill.classList.add('is-error');
@@ -126,19 +198,26 @@ function setMode(mode) {
   els.micLabel.textContent = 'Push to Talk';
 }
 
-function setStatus(message, { ok = true, fallbackSearch = null } = {}) {
+function setStatus(message, { ok = true, fallbackSearch = null, pendingConfirmation = null } = {}) {
   els.statusMessage.textContent = message;
   els.statusBanner.classList.toggle('is-ok', ok);
   els.statusBanner.classList.toggle('is-error', !ok);
   state.fallbackSearch = fallbackSearch;
+  state.pendingConfirmation = pendingConfirmation;
   els.fallbackBrowserBtn.hidden = !fallbackSearch;
-  setMode(ok ? 'ready' : 'error');
+  els.confirmActionBtn.hidden = !pendingConfirmation;
+  els.cancelActionBtn.hidden = !pendingConfirmation;
+
+  if (!ok) setMode('error');
+  else if (wakeController.getState().status === 'listening-wake') setMode('wake');
+  else setMode('ready');
 }
 
 function speakIfEnabled(text) {
-  if (!state.settings.spokenReplies || !text) return;
+  if (!state.settings.spokenReplies || state.settings.micMuted || !text) return;
   speakResponse(text, {
     enabled: state.settings.spokenReplies,
+    muted: state.settings.micMuted,
     onStart: () => {
       if (!state.listeningSession && !els.consoleModePill.classList.contains('is-error')) {
         setMode('speaking');
@@ -146,17 +225,49 @@ function speakIfEnabled(text) {
     },
     onEnd: () => {
       if (!state.listeningSession && els.consoleModePill.classList.contains('is-speaking')) {
-        setMode('ready');
+        setMode(wakeController.getState().status === 'listening-wake' ? 'wake' : 'ready');
       }
     }
   });
 }
 
 function renderSettings() {
-  const on = Boolean(state.settings.spokenReplies);
-  els.spokenToggle.classList.toggle('is-on', on);
-  els.spokenToggle.setAttribute('aria-checked', String(on));
-  els.spokenState.textContent = on ? 'ON' : 'OFF';
+  const spokenOn = Boolean(state.settings.spokenReplies);
+  els.spokenToggle.classList.toggle('is-on', spokenOn);
+  els.spokenToggle.setAttribute('aria-checked', String(spokenOn));
+  els.spokenState.textContent = spokenOn ? 'ON' : 'OFF';
+
+  const loginOn = Boolean(state.settings.startOnLogin);
+  els.loginToggle.classList.toggle('is-on', loginOn);
+  els.loginToggle.setAttribute('aria-checked', String(loginOn));
+  els.loginStateLabel.textContent = loginOn ? 'ON' : 'OFF';
+  els.loginToggle.disabled = !state.system.loginSupported;
+  if (!state.system.loginSupported) {
+    els.loginStatusHint.textContent = 'Start on login is not supported on this platform.';
+  }
+
+  const llmOn = Boolean(state.settings.llmEnabled);
+  els.llmToggle.classList.toggle('is-on', llmOn);
+  els.llmToggle.setAttribute('aria-checked', String(llmOn));
+  els.llmStateLabel.textContent = llmOn ? 'ON' : 'OFF';
+  els.llmEndpointInput.value = state.settings.llmEndpoint || '';
+  els.llmModelInput.value = state.settings.llmModel || '';
+}
+
+function renderWakeControls() {
+  const wakeOn = Boolean(state.settings.handsFreeWake);
+  const muted = Boolean(state.settings.micMuted);
+  els.wakeToggle.classList.toggle('is-on', wakeOn && !state.wakePaused && !muted);
+  els.wakeToggle.setAttribute('aria-checked', String(wakeOn));
+  els.wakeStateLabel.textContent = wakeOn ? (state.wakePaused ? 'PAUSED' : 'ON') : 'OFF';
+
+  els.wakePauseBtn.hidden = !wakeOn;
+  els.wakePauseBtn.textContent = state.wakePaused ? 'Resume Wake' : 'Pause Wake';
+
+  els.muteToggle.classList.toggle('is-alert', muted);
+  els.muteToggle.classList.toggle('is-on', !muted);
+  els.muteToggle.setAttribute('aria-checked', String(muted));
+  els.muteStateLabel.textContent = muted ? 'Mic Muted' : 'Mic Live';
 }
 
 function renderBrowsers() {
@@ -166,12 +277,7 @@ function renderBrowsers() {
     btn.type = 'button';
     btn.className = 'browser-pill';
     btn.classList.add(browser.available ? 'is-available' : 'is-unavailable');
-    if (state.settings.preferredBrowser === browser.id) {
-      btn.classList.add('is-selected');
-    }
-    btn.title = browser.available
-      ? `${browser.label} detected`
-      : `${browser.label} not found — selecting it will prompt default fallback`;
+    if (state.settings.preferredBrowser === browser.id) btn.classList.add('is-selected');
 
     const dot = document.createElement('span');
     dot.className = 'browser-dot';
@@ -188,14 +294,32 @@ function renderBrowsers() {
         if (browser.available) {
           setStatus(`Preferred browser set to ${browser.label}.`, { ok: true });
         } else {
-          setStatus(`${browser.label} is not installed here. Searches using it will offer the default browser fallback.`, { ok: false });
+          setStatus(`${browser.label} is not installed here. Searches using it will offer Default Browser fallback.`, { ok: false });
         }
       } catch (err) {
         setStatus(err.message, { ok: false });
       }
     });
-
     els.browserPills.appendChild(btn);
+  }
+}
+
+function renderApps() {
+  els.appsGrid.innerHTML = '';
+  for (const appInfo of state.apps) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `app-pill ${appInfo.available ? 'is-available' : 'is-unavailable'}`;
+    const dot = document.createElement('span');
+    dot.className = 'browser-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.textContent = appInfo.available ? appInfo.label : `${appInfo.label} (missing)`;
+    btn.append(dot, label);
+    btn.addEventListener('click', async () => {
+      await runTextCommand(`Open ${appInfo.label}`);
+    });
+    els.appsGrid.appendChild(btn);
   }
 }
 
@@ -242,8 +366,7 @@ function renderTasks() {
         state.tasks = result.tasks;
         renderTasks();
         renderCounts();
-        const label = result.task.completed ? 'Completed' : 'Reopened';
-        setStatus(`${label} task: "${result.task.title}".`, { ok: true });
+        setStatus(`${result.task.completed ? 'Completed' : 'Reopened'} task: "${result.task.title}".`, { ok: true });
       } catch (err) {
         setStatus(err.message, { ok: false });
       }
@@ -270,7 +393,6 @@ function renderTasks() {
       dueBadge.textContent = 'Today';
     }
     meta.appendChild(dueBadge);
-
     content.append(titleEl, meta);
     main.append(checkbox, content);
 
@@ -387,6 +509,67 @@ function applyView(view) {
   els.tasksPanel.hidden = view !== 'desk' && view !== 'tasks';
   els.notesPanel.hidden = view !== 'desk' && view !== 'notes';
   els.historyPanel.hidden = view !== 'desk' && view !== 'history';
+  els.setupPanel.hidden = view !== 'setup';
+}
+
+async function runIntent(intent, rawLabel, confirmed = false) {
+  const outcome = await executeCommand(intent, {
+    openBrowserSearch,
+    openApp,
+    controlMedia,
+    saveNote,
+    clearNotes,
+    clearHistory,
+    createReminder,
+    listTasks: async () => listTasks(),
+    confirmed
+  });
+
+  if (outcome.pendingConfirmation) {
+    setStatus(outcome.message, { ok: true, pendingConfirmation: outcome.confirmIntent });
+    speakIfEnabled(outcome.message);
+    return;
+  }
+
+  if (outcome.notes !== undefined) {
+    state.notes = outcome.notes;
+    renderNotes();
+  }
+  if (outcome.tasks !== undefined) {
+    state.tasks = outcome.tasks;
+    renderTasks();
+  }
+  if (outcome.history !== undefined) {
+    state.history = outcome.history;
+    renderHistory();
+  }
+  if (outcome.openHelp) {
+    els.helpCard.hidden = false;
+    els.helpToggle.setAttribute('aria-expanded', 'true');
+  }
+  if (outcome.focusView) {
+    applyView(outcome.focusView);
+  }
+
+  setStatus(outcome.message, {
+    ok: outcome.ok,
+    fallbackSearch: outcome.fallbackSearch || null
+  });
+
+  if (rawLabel && outcome.intent !== 'clear_history') {
+    state.history = await updateCommandHistory({
+      command: rawLabel,
+      intent: outcome.intent,
+      status: outcome.ok ? 'ok' : 'error',
+      message: outcome.message
+    });
+    renderHistory();
+  }
+  renderCounts();
+
+  if (outcome.ok && outcome.speakText) {
+    speakIfEnabled(outcome.speakText);
+  }
 }
 
 async function runTextCommand(rawText) {
@@ -394,63 +577,29 @@ async function runTextCommand(rawText) {
   els.lastTranscript.textContent = clean || '—';
 
   try {
-    const intent = parseCommand(clean, {
+    let intent = parseCommand(clean, {
       now: new Date(),
       preferredBrowser: state.settings.preferredBrowser
     });
 
-    const outcome = await executeCommand(intent, {
-      openBrowserSearch,
-      saveNote,
-      createReminder,
-      listTasks: async () => listTasks()
-    });
-
-    if (outcome.notes) {
-      state.notes = outcome.notes;
-      renderNotes();
-    }
-    if (outcome.tasks) {
-      state.tasks = outcome.tasks;
-      renderTasks();
-    }
-    if (outcome.openHelp) {
-      els.helpCard.hidden = false;
-      els.helpToggle.setAttribute('aria-expanded', 'true');
-    }
-    if (outcome.focusView) {
-      applyView(outcome.focusView);
+    if (intent.type === 'unsupported' && state.settings.llmEnabled && clean) {
+      setStatus('Checking optional local LLM router...', { ok: true });
+      const proposed = await proposeIntentWithLLM(clean, state.settings);
+      if (proposed) {
+        intent = validateIntent({ ...proposed, raw: clean });
+      }
     }
 
-    setStatus(outcome.message, {
-      ok: outcome.ok,
-      fallbackSearch: outcome.fallbackSearch || null
-    });
-
-    if (clean) {
-      state.history = await updateCommandHistory({
-        command: clean,
-        intent: outcome.intent,
-        status: outcome.ok ? 'ok' : 'error',
-        message: outcome.message
-      });
-      renderHistory();
-    }
-    renderCounts();
-
-    if (outcome.ok && outcome.speakText) {
-      speakIfEnabled(outcome.speakText);
-    }
+    await runIntent(intent, clean, false);
   } catch (err) {
     setStatus(err?.message || 'Could not execute command.', { ok: false });
   }
 }
 
-async function handleMicClick() {
-  if (state.listeningSession) {
-    state.listeningSession.stop();
-    state.listeningSession = null;
-    setMode('ready');
+async function captureSingleSpokenCommand() {
+  if (state.settings.micMuted) {
+    setStatus('Microphone is muted. Unmute it or type a command below.', { ok: false });
+    els.commandInput.focus();
     return;
   }
 
@@ -458,7 +607,7 @@ async function handleMicClick() {
     try {
       const perm = await window.deskmateAPI.checkMicPermission();
       if (perm.status === 'denied' || perm.status === 'restricted') {
-        setStatus('Microphone permission is denied in macOS System Settings. Enable it or use typed commands below.', { ok: false });
+        setStatus('Microphone permission is denied in OS Settings. Enable it or use typed commands below.', { ok: false });
         els.commandInput.focus();
         return;
       }
@@ -466,6 +615,7 @@ async function handleMicClick() {
   }
 
   state.listeningSession = startListening({
+    muted: state.settings.micMuted,
     onListeningChange: (listening) => {
       if (listening) {
         setMode('listening');
@@ -481,13 +631,93 @@ async function handleMicClick() {
       state.listeningSession = null;
       els.commandInput.value = transcript;
       await runTextCommand(transcript);
+      await wakeController.resumeAfterCommand();
     },
-    onError: (err) => {
+    onError: async (err) => {
       state.listeningSession = null;
       setStatus(err.message, { ok: false });
       els.commandInput.focus();
+      await wakeController.resumeAfterCommand();
     }
   });
+}
+
+async function triggerWakeActivation(trailingCommand = '') {
+  if (state.settings.micMuted) {
+    setStatus('Microphone is muted. Unmute before triggering voice.', { ok: false });
+    return;
+  }
+  if (window.deskmateAPI?.showWindow) {
+    await window.deskmateAPI.showWindow();
+  }
+
+  await playListeningCue({ muted: state.settings.micMuted });
+  els.lastTranscript.textContent = 'Wake phrase “Hey RiRI” activated.';
+  setStatus('Hmm, what’s on today?', { ok: true });
+
+  if (trailingCommand) {
+    await speakAndWait("Hmm, what's on today?", {
+      enabled: state.settings.spokenReplies,
+      muted: state.settings.micMuted,
+      onStart: () => setMode('speaking')
+    });
+    await runTextCommand(trailingCommand);
+    await wakeController.resumeAfterCommand();
+    return;
+  }
+
+  await speakAndWait("Hmm, what's on today?", {
+    enabled: state.settings.spokenReplies,
+    muted: state.settings.micMuted,
+    onStart: () => setMode('speaking')
+  });
+  await captureSingleSpokenCommand();
+}
+
+async function handleMicClick() {
+  if (state.listeningSession) {
+    state.listeningSession.stop();
+    state.listeningSession = null;
+    setMode(wakeController.getState().status === 'listening-wake' ? 'wake' : 'ready');
+    await wakeController.resumeAfterCommand();
+    return;
+  }
+  await captureSingleSpokenCommand();
+}
+
+async function toggleSpokenReplies() {
+  const next = !state.settings.spokenReplies;
+  state.settings = await saveSettings({ spokenReplies: next });
+  renderSettings();
+  if (!next && window.speechSynthesis) window.speechSynthesis.cancel();
+  setStatus(`Spoken replies turned ${next ? 'ON' : 'OFF'}.`, { ok: true });
+  if (next) speakIfEnabled('Spoken replies enabled.');
+}
+
+async function toggleWakeListening() {
+  const next = !state.settings.handsFreeWake;
+  state.wakePaused = false;
+  state.settings = await saveSettings({ handsFreeWake: next });
+  renderWakeControls();
+  await wakeController.setEnabled(next);
+  if (next && wakeController.getState().status === 'listening-wake') {
+    setStatus('Hands-free wake "Hey RiRI" is listening locally (audio never saved).', { ok: true });
+  } else if (!next) {
+    setStatus('Hands-free wake listening turned OFF.', { ok: true });
+  }
+}
+
+async function toggleMuteMic() {
+  const next = !state.settings.micMuted;
+  state.settings = await saveSettings({ micMuted: next });
+  renderWakeControls();
+  await wakeController.setMuted(next);
+  if (next && state.listeningSession) {
+    state.listeningSession.stop();
+    state.listeningSession = null;
+  }
+  if (next && window.speechSynthesis) window.speechSynthesis.cancel();
+  setStatus(next ? 'Microphone muted. Typed commands stay active.' : 'Microphone unmuted.', { ok: true });
 }
 
 async function checkDueReminders() {
@@ -498,10 +728,7 @@ async function checkDueReminders() {
     if (task.completed || task.reminded || !task.dueAt) continue;
     const dueMs = new Date(task.dueAt).getTime();
     if (Number.isNaN(dueMs) || dueMs > nowMs) continue;
-
-    if (dueMs < state.sessionStartMs - 60000) {
-      continue;
-    }
+    if (dueMs < state.sessionStartMs - 60000) continue;
 
     task.reminded = true;
     changed = true;
@@ -511,17 +738,12 @@ async function checkDueReminders() {
     const alertText = `Reminder due: ${task.title}`;
     setStatus(alertText, { ok: true });
     if (window.deskmateAPI?.showNotification) {
-      await window.deskmateAPI.showNotification({
-        title: 'DeskMate Reminder',
-        body: task.title
-      });
+      await window.deskmateAPI.showNotification({ title: 'DeskMate Reminder', body: task.title });
     }
     speakIfEnabled(`Reminder: ${task.title}`);
   }
 
-  if (changed) {
-    renderTasks();
-  }
+  if (changed) renderTasks();
 }
 
 function bindEvents() {
@@ -529,19 +751,19 @@ function bindEvents() {
     tab.addEventListener('click', () => applyView(tab.dataset.view));
   }
 
-  els.spokenToggle.addEventListener('click', async () => {
-    try {
-      const next = !state.settings.spokenReplies;
-      state.settings = await saveSettings({ spokenReplies: next });
-      renderSettings();
-      if (!next && window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
-      setStatus(`Spoken replies turned ${next ? 'ON' : 'OFF'}.`, { ok: true });
-      if (next) speakIfEnabled('Spoken replies enabled.');
-    } catch (err) {
-      setStatus(err.message, { ok: false });
-    }
+  els.spokenToggle.addEventListener('click', toggleSpokenReplies);
+  els.wakeToggle.addEventListener('click', toggleWakeListening);
+  els.muteToggle.addEventListener('click', toggleMuteMic);
+
+  els.wakePauseBtn.addEventListener('click', async () => {
+    state.wakePaused = !state.wakePaused;
+    renderWakeControls();
+    await wakeController.setPaused(state.wakePaused);
+    setStatus(state.wakePaused ? 'Hands-free wake listening paused.' : 'Hands-free wake listening resumed.', { ok: true });
+  });
+
+  els.testWakeBtn.addEventListener('click', async () => {
+    await triggerWakeActivation();
   });
 
   els.helpToggle.addEventListener('click', () => {
@@ -564,14 +786,22 @@ function bindEvents() {
     await runTextCommand(text);
   });
 
+  els.confirmActionBtn.addEventListener('click', async () => {
+    if (!state.pendingConfirmation) return;
+    const intent = state.pendingConfirmation;
+    state.pendingConfirmation = null;
+    await runIntent(intent, intent.raw || intent.type, true);
+  });
+
+  els.cancelActionBtn.addEventListener('click', () => {
+    state.pendingConfirmation = null;
+    setStatus('Action cancelled.', { ok: true });
+  });
+
   els.fallbackBrowserBtn.addEventListener('click', async () => {
     if (!state.fallbackSearch) return;
     const req = state.fallbackSearch;
-    const result = await openBrowserSearch({
-      browser: 'default',
-      site: req.site,
-      query: req.query
-    });
+    const result = await openBrowserSearch({ browser: 'default', site: req.site, query: req.query });
     if (result.ok) {
       const msg = `Opened ${req.site === 'youtube' ? 'YouTube' : 'web'} search for "${req.query}" in Default Browser.`;
       setStatus(msg, { ok: true });
@@ -593,9 +823,7 @@ function bindEvents() {
   for (const btn of els.filterBtns) {
     btn.addEventListener('click', () => {
       state.taskFilter = btn.dataset.filter;
-      for (const item of els.filterBtns) {
-        item.classList.toggle('is-active', item === btn);
-      }
+      for (const item of els.filterBtns) item.classList.toggle('is-active', item === btn);
       renderTasks();
     });
   }
@@ -652,11 +880,53 @@ function bindEvents() {
 
   els.clearHistoryBtn.addEventListener('click', async () => {
     if (!window.deskmateAPI?.clearHistory) return;
-    state.history = await window.deskmateAPI.clearHistory();
+    state.history = await clearHistory();
     renderHistory();
     renderCounts();
     setStatus('Command log cleared.', { ok: true });
   });
+
+  els.loginToggle.addEventListener('click', async () => {
+    if (!window.deskmateAPI?.setStartOnLogin) return;
+    const res = await window.deskmateAPI.setStartOnLogin(!state.settings.startOnLogin);
+    state.settings = res.settings;
+    renderSettings();
+    setStatus(
+      res.supported
+        ? `Start on login ${res.enabled ? 'enabled' : 'disabled'}.`
+        : 'Start on login is not supported on this OS.',
+      { ok: res.supported }
+    );
+  });
+
+  els.llmToggle.addEventListener('click', async () => {
+    state.settings = await saveSettings({ llmEnabled: !state.settings.llmEnabled });
+    renderSettings();
+    setStatus(`Optional local LLM fallback ${state.settings.llmEnabled ? 'enabled' : 'disabled'}.`, { ok: true });
+  });
+
+  els.llmForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    state.settings = await saveSettings({
+      llmEndpoint: els.llmEndpointInput.value,
+      llmModel: els.llmModelInput.value
+    });
+    renderSettings();
+    setStatus('Saved optional LLM endpoint settings.', { ok: true });
+  });
+
+  if (window.deskmateAPI?.onTrayAction) {
+    window.deskmateAPI.onTrayAction(async (action) => {
+      if (action?.type === 'toggle-wake') await toggleWakeListening();
+      if (action?.type === 'toggle-mute') await toggleMuteMic();
+      if (action?.type === 'toggle-spoken') await toggleSpokenReplies();
+      if (action?.type === 'sync-settings' && action.settings) {
+        state.settings = action.settings;
+        renderSettings();
+        renderWakeControls();
+      }
+    });
+  }
 }
 
 async function init() {
@@ -667,26 +937,45 @@ async function init() {
   bindEvents();
 
   if (window.deskmateAPI) {
-    const [loaded, browsers] = await Promise.all([
+    const [loaded, browsers, apps, sys] = await Promise.all([
       window.deskmateAPI.loadState(),
-      getAvailableBrowsers()
+      getAvailableBrowsers(),
+      getAvailableApps(),
+      window.deskmateAPI.getSystemStatus()
     ]);
     state.notes = loaded.notes || [];
     state.tasks = loaded.tasks || [];
     state.history = loaded.history || [];
-    state.settings = loaded.settings || state.settings;
+    state.settings = { ...state.settings, ...(loaded.settings || {}) };
     state.browsers = browsers;
+    state.apps = apps;
+    state.system = sys;
   } else {
     state.browsers = await getAvailableBrowsers();
   }
 
+  const osLabels = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+  const osLabel = osLabels[state.system.platform] || state.system.platform;
+  els.platformTag.textContent = `${osLabel.toUpperCase()} CONSOLE // NO RAW AUDIO SAVED`;
+  els.setupOsTag.textContent = osLabel;
+  els.trayBadge.textContent = state.system.trayActive ? 'ACTIVE' : 'OFF';
+
   renderSettings();
+  renderWakeControls();
   renderBrowsers();
+  renderApps();
   renderTasks();
   renderNotes();
   renderHistory();
   renderCounts();
   applyView('desk');
+
+  if (state.settings.micMuted) {
+    await wakeController.setMuted(true);
+  }
+  if (state.settings.handsFreeWake) {
+    await wakeController.setEnabled(true);
+  }
 }
 
 init();

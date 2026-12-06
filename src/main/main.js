@@ -1,11 +1,30 @@
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, ipcMain, Notification, shell, systemPreferences } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  shell,
+  systemPreferences,
+  Tray
+} = require('electron');
 const { createStore } = require('./store');
-const { detectInstalledBrowsers, openBrowserSearch } = require('./browsers');
+const {
+  getPlatformAdapter,
+  openBrowserSearch,
+  launchAllowedApp,
+  runMediaControl
+} = require('./adapters');
 
 let mainWindow = null;
+let tray = null;
 let store = null;
+let isQuitting = false;
 
 function isTrustedSender(event) {
   if (!event || !event.senderFrame || !event.senderFrame.url) return false;
@@ -13,7 +32,143 @@ function isTrustedSender(event) {
   return event.senderFrame.url.startsWith(rendererUrl);
 }
 
+function getLinuxAutostartPath() {
+  const configRoot = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(configRoot, 'autostart', 'deskmate.desktop');
+}
+
+function applyStartOnLogin(enabled) {
+  const flag = Boolean(enabled);
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    app.setLoginItemSettings({ openAtLogin: flag, openAsHidden: false });
+    const actual = app.getLoginItemSettings().openAtLogin;
+    return { supported: true, enabled: actual };
+  }
+  if (process.platform === 'linux') {
+    const desktopFile = getLinuxAutostartPath();
+    if (flag) {
+      fs.mkdirSync(path.dirname(desktopFile), { recursive: true });
+      const content = [
+        '[Desktop Entry]',
+        'Type=Application',
+        'Name=DeskMate',
+        `Exec=${process.execPath}`,
+        'Hidden=false',
+        'NoDisplay=false',
+        'X-GNOME-Autostart-enabled=true'
+      ].join('\n');
+      fs.writeFileSync(desktopFile, `${content}\n`, 'utf8');
+    } else if (fs.existsSync(desktopFile)) {
+      fs.unlinkSync(desktopFile);
+    }
+    return { supported: true, enabled: fs.existsSync(desktopFile) };
+  }
+  return { supported: false, enabled: false };
+}
+
+function readLoginSetting() {
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    return { supported: true, enabled: Boolean(app.getLoginItemSettings().openAtLogin) };
+  }
+  if (process.platform === 'linux') {
+    return { supported: true, enabled: fs.existsSync(getLinuxAutostartPath()) };
+  }
+  return { supported: false, enabled: false };
+}
+
+function sendTrayAction(action) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('deskmate:tray-action', action);
+}
+
+function refreshTrayMenu() {
+  if (!tray || !store) return;
+  const current = store.loadState().settings;
+  const visible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: visible ? 'Hide DeskMate to Tray' : 'Show DeskMate',
+      click: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          createWindow();
+          return;
+        }
+        if (mainWindow.isVisible()) mainWindow.hide();
+        else {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+        refreshTrayMenu();
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Hands-Free Wake ("Hey RiRI")',
+      type: 'checkbox',
+      checked: Boolean(current.handsFreeWake),
+      click: () => sendTrayAction({ type: 'toggle-wake' })
+    },
+    {
+      label: 'Mute Microphone',
+      type: 'checkbox',
+      checked: Boolean(current.micMuted),
+      click: () => sendTrayAction({ type: 'toggle-mute' })
+    },
+    {
+      label: 'Spoken Replies',
+      type: 'checkbox',
+      checked: Boolean(current.spokenReplies),
+      click: () => sendTrayAction({ type: 'toggle-spoken' })
+    },
+    {
+      label: 'Start on Login',
+      type: 'checkbox',
+      checked: Boolean(current.startOnLogin),
+      click: () => {
+        const res = applyStartOnLogin(!current.startOnLogin);
+        store.saveSettings({ startOnLogin: res.enabled });
+        refreshTrayMenu();
+        sendTrayAction({ type: 'sync-settings', settings: store.loadState().settings });
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit DeskMate',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  ]);
+
+  tray.setContextMenu(menu);
+}
+
+function createTray() {
+  const iconName = process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png';
+  const iconPath = path.join(__dirname, '..', '..', 'assets', 'tray', iconName);
+  let image = nativeImage.createFromPath(iconPath);
+  if (!image.isEmpty()) {
+    image = image.resize({ width: 18, height: 18 });
+    if (process.platform === 'darwin') image.setTemplateImage(true);
+  }
+  tray = new Tray(image);
+  tray.setToolTip('DeskMate — Voice Desk');
+  tray.on('double-click', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    else {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    refreshTrayMenu();
+  });
+  refreshTrayMenu();
+}
+
 function registerHandlers() {
+  const adapter = getPlatformAdapter();
+
   ipcMain.handle('deskmate:load-state', (event) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
     return store.loadState();
@@ -27,6 +182,11 @@ function registerHandlers() {
   ipcMain.handle('deskmate:delete-note', (event, id) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
     return store.deleteNote(id);
+  });
+
+  ipcMain.handle('deskmate:clear-notes', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return store.clearNotes();
   });
 
   ipcMain.handle('deskmate:create-task', (event, payload) => {
@@ -51,7 +211,9 @@ function registerHandlers() {
 
   ipcMain.handle('deskmate:save-settings', (event, settings) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.saveSettings(settings);
+    const updated = store.saveSettings(settings);
+    refreshTrayMenu();
+    return updated;
   });
 
   ipcMain.handle('deskmate:push-history', (event, entry) => {
@@ -66,7 +228,12 @@ function registerHandlers() {
 
   ipcMain.handle('deskmate:get-browsers', (event) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return detectInstalledBrowsers();
+    return adapter.detectBrowsers();
+  });
+
+  ipcMain.handle('deskmate:get-apps', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return adapter.detectApps();
   });
 
   ipcMain.handle('deskmate:open-browser-search', async (event, payload) => {
@@ -75,15 +242,19 @@ function registerHandlers() {
       return { ok: false, error: 'Invalid search payload.', fallbackAvailable: false };
     }
     return openBrowserSearch(
-      {
-        browser: payload.browser,
-        site: payload.site,
-        query: payload.query
-      },
-      {
-        openExternal: (safeUrl) => shell.openExternal(safeUrl)
-      }
+      { browser: payload.browser, site: payload.site, query: payload.query },
+      { openExternal: (safeUrl) => shell.openExternal(safeUrl), adapter }
     );
+  });
+
+  ipcMain.handle('deskmate:open-app', async (event, appName) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return launchAllowedApp(appName, { adapter });
+  });
+
+  ipcMain.handle('deskmate:media-control', async (event, action) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return runMediaControl(action, { adapter });
   });
 
   ipcMain.handle('deskmate:notify', (event, payload) => {
@@ -108,12 +279,42 @@ function registerHandlers() {
     }
     return { status };
   });
+
+  ipcMain.handle('deskmate:set-login-item', (event, enabled) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    const result = applyStartOnLogin(enabled);
+    const settings = store.saveSettings({ startOnLogin: result.enabled });
+    refreshTrayMenu();
+    return { ...result, settings };
+  });
+
+  ipcMain.handle('deskmate:get-system-status', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    const login = readLoginSetting();
+    return {
+      platform: process.platform,
+      trayActive: Boolean(tray),
+      loginSupported: login.supported,
+      openAtLogin: login.enabled
+    };
+  });
+
+  ipcMain.handle('deskmate:show-window', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      refreshTrayMenu();
+    }
+    return { ok: true };
+  });
 }
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1140,
-    height: 780,
+    width: 1160,
+    height: 800,
     minWidth: 720,
     minHeight: 580,
     backgroundColor: '#F4EFE4',
@@ -134,19 +335,39 @@ function createWindow() {
     }
   });
 
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+      refreshTrayMenu();
+    }
+  });
+
+  mainWindow.on('show', refreshTrayMenu);
+  mainWindow.on('hide', refreshTrayMenu);
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
+
+app.on('before-quit', () => {
+  isQuitting = true;
+});
 
 app.whenReady().then(() => {
   store = createStore(path.join(app.getPath('userData'), 'deskmate-data.json'));
   registerHandlers();
+  createTray();
   createWindow();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    else {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    refreshTrayMenu();
   });
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== 'darwin' && !tray) app.quit();
 });

@@ -1,9 +1,21 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { ALLOWED_BROWSERS } = require('./adapters/shared');
 
-const ALLOWED_BROWSERS = new Set(['brave', 'chrome', 'safari', 'default']);
 const MAX_HISTORY = 30;
+
+function sanitizeLlmEndpoint(value) {
+  if (typeof value !== 'string' || !value.trim()) return 'http://127.0.0.1:11434/api/generate';
+  try {
+    const parsed = new URL(value.trim());
+    const isLocal = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+    if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLocal)) {
+      return parsed.toString();
+    }
+  } catch {}
+  return 'http://127.0.0.1:11434/api/generate';
+}
 
 function defaultState() {
   return {
@@ -12,7 +24,13 @@ function defaultState() {
     history: [],
     settings: {
       spokenReplies: true,
-      preferredBrowser: 'default'
+      preferredBrowser: 'default',
+      handsFreeWake: false,
+      micMuted: false,
+      startOnLogin: false,
+      llmEnabled: false,
+      llmEndpoint: 'http://127.0.0.1:11434/api/generate',
+      llmModel: 'llama3.2:3b'
     }
   };
 }
@@ -20,13 +38,20 @@ function defaultState() {
 function sanitizeState(raw) {
   const base = defaultState();
   if (!raw || typeof raw !== 'object') return base;
+  const s = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
   return {
     notes: Array.isArray(raw.notes) ? raw.notes.filter((n) => n && typeof n.id === 'string' && typeof n.text === 'string') : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks.filter((t) => t && typeof t.id === 'string' && typeof t.title === 'string') : [],
     history: Array.isArray(raw.history) ? raw.history.slice(0, MAX_HISTORY) : [],
     settings: {
-      spokenReplies: typeof raw.settings?.spokenReplies === 'boolean' ? raw.settings.spokenReplies : true,
-      preferredBrowser: ALLOWED_BROWSERS.has(raw.settings?.preferredBrowser) ? raw.settings.preferredBrowser : 'default'
+      spokenReplies: typeof s.spokenReplies === 'boolean' ? s.spokenReplies : true,
+      preferredBrowser: ALLOWED_BROWSERS.has(s.preferredBrowser) ? s.preferredBrowser : 'default',
+      handsFreeWake: typeof s.handsFreeWake === 'boolean' ? s.handsFreeWake : false,
+      micMuted: typeof s.micMuted === 'boolean' ? s.micMuted : false,
+      startOnLogin: typeof s.startOnLogin === 'boolean' ? s.startOnLogin : false,
+      llmEnabled: typeof s.llmEnabled === 'boolean' ? s.llmEnabled : false,
+      llmEndpoint: sanitizeLlmEndpoint(s.llmEndpoint),
+      llmModel: typeof s.llmModel === 'string' && s.llmModel.trim() ? s.llmModel.trim().slice(0, 80) : 'llama3.2:3b'
     }
   };
 }
@@ -81,6 +106,13 @@ function createStore(filePath) {
       state.notes = state.notes.filter((item) => item.id !== id);
       write(state);
       return state.notes;
+    },
+
+    clearNotes() {
+      const state = read();
+      state.notes = [];
+      write(state);
+      return [];
     },
 
     createTask(input) {
@@ -145,9 +177,19 @@ function createStore(filePath) {
         throw new Error('Invalid settings payload.');
       }
       const state = read();
+      const cur = state.settings;
       const updated = {
-        spokenReplies: typeof nextSettings.spokenReplies === 'boolean' ? nextSettings.spokenReplies : state.settings.spokenReplies,
-        preferredBrowser: ALLOWED_BROWSERS.has(nextSettings.preferredBrowser) ? nextSettings.preferredBrowser : state.settings.preferredBrowser
+        spokenReplies: typeof nextSettings.spokenReplies === 'boolean' ? nextSettings.spokenReplies : cur.spokenReplies,
+        preferredBrowser: ALLOWED_BROWSERS.has(nextSettings.preferredBrowser) ? nextSettings.preferredBrowser : cur.preferredBrowser,
+        handsFreeWake: typeof nextSettings.handsFreeWake === 'boolean' ? nextSettings.handsFreeWake : cur.handsFreeWake,
+        micMuted: typeof nextSettings.micMuted === 'boolean' ? nextSettings.micMuted : cur.micMuted,
+        startOnLogin: typeof nextSettings.startOnLogin === 'boolean' ? nextSettings.startOnLogin : cur.startOnLogin,
+        llmEnabled: typeof nextSettings.llmEnabled === 'boolean' ? nextSettings.llmEnabled : cur.llmEnabled,
+        llmEndpoint: nextSettings.llmEndpoint !== undefined ? sanitizeLlmEndpoint(nextSettings.llmEndpoint) : cur.llmEndpoint,
+        llmModel:
+          typeof nextSettings.llmModel === 'string' && nextSettings.llmModel.trim()
+            ? nextSettings.llmModel.trim().slice(0, 80)
+            : cur.llmModel
       };
       state.settings = updated;
       write(state);
