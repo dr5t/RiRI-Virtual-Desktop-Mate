@@ -18,9 +18,13 @@ DeskMate targets users who want a quiet desktop desk utility rather than a cloud
 
 ### Implemented in Source
 
-- **Focused Radio-Desk Interface**: Keeps the `Desk` view centered on explicit assistant states (`ASLEEP`, `WAKE ARMED`, `LISTENING` / `FOLLOW-UP`, `THINKING`, `SPEAKING`, `MUTED`, `MIC DENIED`, `UNSUPPORTED`), one command bar with language selection (`auto`, `en-IN`, `hi-IN`, `en-US`), quick action chips, and today's pending tasks, with `Tasks`, `Notes`, `Log`, and `Setup` in dedicated views, Tabler outline UI icons (`src/renderer/services/icons.mjs`), and `prefers-reduced-motion` support (`src/renderer/styles.css`).
+- **Focused Radio-Desk Interface**: Keeps the `Desk` view centered on explicit assistant states (`ASLEEP`, `SETUP REQUIRED`, `WAKE ARMED`, `LISTENING` / `FOLLOW-UP`, `THINKING`, `SPEAKING`, `MUTED`, `MIC DENIED`, `UNSUPPORTED`), full-height readable conversation area, one command bar with language selection (`auto`, `en-IN`, `hi-IN`, `en-US`), quick action chips, and today's pending reminders, with `Tasks`, `Notes`, `Log`, and `Setup` in dedicated views, Tabler outline UI icons (`src/renderer/services/icons.mjs`), and `prefers-reduced-motion` support (`src/renderer/styles.css`).
 - **System Tray, App Mark & Startup Control**: Optional `Start with computer` launches hidden into the system tray / menu bar (`--launched-at-login` / `openAsHidden`), with tray controls for voice input, wake listening, mic mute, spoken replies, sound cues, start-on-login, and clean Quit (`src/main/main.js`). Uses the DeskMate radio-desk mark (`assets/deskmate-mark.svg` / `assets/icon.png`) for window, tray, and packaged builds.
-- **Built-in Offline Local AI Q&A (`src/main/localLlm.js`)**: Runs **Qwen 2.5 1.5B Instruct (Q4_K_M GGUF)** locally offline via `node-llama-cpp` (`^3.22.4`) without installing Ollama separately or requiring an API key. First-run setup in **Setup** displays model size (`1.04 GiB` / `~1.12 GB`), disk (`~1.2 GB`), RAM (`~2.0 GB`), and `Apache-2.0` license with live download progress, cancel, and retry; models download outside the installer (`userData/models/llm/` or `models/llm/`). Keeps short-term conversation context in memory only and stays separate from the validated command router (never pretends AI answers are ready before setup).
+- **In-App Model Setup (No Terminal Needed)**: Users download models directly from **Setup** with verified sizes, progress bars, cancel, retry, disk-space checks, and disabled `Configured` states (`src/main/speechModels.js`, `src/main/localLlm.js`):
+  - **Voice Models (`Silero VAD + Whisper Base int8`)**: `198.6 MiB (~208 MB)` download, `~445 MB` disk, `~450 MB` RAM (`MIT / Apache-2.0`; upgraded automatically if `Whisper Small` ~1.3 GB is present). Missing voice models report `SETUP REQUIRED` (not `UNSUPPORTED`), and typed commands keep working.
+  - **Built-in Offline AI (`Qwen 2.5 1.5B Instruct Q4_K_M`)**: `1.04 GiB (~1.12 GB)` download, `~1.2 GB` disk, `~2.0 GB` RAM (`Apache-2.0`), running offline via `node-llama-cpp` (`^3.22.4`) without Ollama or API keys.
+  - **Optional Offline Female Neural Voice Pack (`Piper Amy EN + Priyamvada HI`)**: `128.2 MiB (~134 MB)` download, `~160 MB` disk (`MIT`), synthesized offline via `sherpa-onnx-node` `OfflineTts`.
+- **Natural Female Voice Selection & Preview (`src/renderer/services/tts.mjs`)**: Prioritizes installed natural female voices (`Tara` / `Samantha` / `Karen` / `Lekha` / `Neerja`) over alphabetical male/robotic system defaults (`Albert` / `Aman`), includes a voice selector + English & Hindi preview buttons in **Setup**, and uses `pitch = 1.0`.
 - **Local Wake Detection & Follow-Up Loop**: Uses **Silero VAD** plus **Whisper Small int8 / Whisper Base int8 (`en`)** transcript phrase matching (`WAKE_REGEX`) on in-memory 16 kHz PCM audio (`src/main/speechEngine.js`). On wake activation, DeskMate plays a subtle activation tone (respecting mute & sound-cue toggle, never on startup), says `"Hmm, what’s on today?"`, captures commands, and supports configurable follow-up turns (`0s`, `8s`, `15s`) until the user says `"stop"` / `"that's all"` / `"bas"` / `"bas ho gaya"` or times out.
 - **Offline Multilingual Command STT & OS TTS**: Captures spoken commands using **Silero VAD** and **Whisper Small int8 / Base int8** across English, Hinglish, and Hindi, then speaks responses via Web Speech / OS voices (preferring `hi-IN` voices such as `Lekha` when available, with fallback).
 - **Validated Command Router**: Supports typed and voice commands for tasks, IST reminders, local notes, task completion, app launching (disabled in Setup when not detected on the device), media controls, time/date (`Asia/Kolkata`), and browser searches in Chrome/Brave/Safari/Edge/Firefox/default browser. `"Play music"` opens YouTube search results and never claims media playback started unless an OS player adapter confirms state.
@@ -85,11 +89,14 @@ flowchart LR
 - **Node.js**: v22+ with built-in `node:sqlite` (verified locally on Node v26.13.1).
 - **OS Permissions**: Microphone access when using voice modes, plus desktop notification permission.
 
+End users install via packaged DeskMate builds and download models from **Setup** inside the app (no Terminal required). For developers running from source:
+
 ```bash
 npm install
-npm run setup:models
 npm start
 ```
+
+Developer CLI fallback `npm run setup:models` (or `npm run setup:models -- llm`) remains available in `scripts/setup-models.js`.
 
 Verified `package.json` scripts:
 

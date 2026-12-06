@@ -23,6 +23,7 @@
 
 html,
 body {
+  height: 100%;
   margin: 0;
   padding: 0;
   background: var(--paper);
@@ -66,6 +67,7 @@ select:focus-visible {
 
 .app-shell {
   width: 100%;
+  min-height: 100vh;
   max-width: 1420px;
   margin: 0 auto;
   padding: 16px 26px 26px;
@@ -265,23 +267,32 @@ select:focus-visible {
 }
 
 .desk-main {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: 1fr;
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 
 @media (min-width: 980px) {
   .desk-main.is-desk-view {
     grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.92fr);
   }
+
+  .desk-main.is-desk-view .console-deck,
+  .desk-main.is-desk-view .workspace-grid,
+  .desk-main.is-desk-view .tasks-panel {
+    height: 100%;
+  }
 }
 
 .conversation-feed {
+  flex: 1 1 200px;
   list-style: none;
   margin: 0;
-  padding: 8px 10px;
-  max-height: 220px;
+  padding: 10px 12px;
+  min-height: 170px;
   overflow-y: auto;
   background: var(--paper);
   border: 1.5px solid var(--border);
@@ -289,6 +300,43 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.convo-empty {
+  margin: auto 0;
+  text-align: center;
+  color: var(--ink-muted);
+  font-size: 13px;
+  padding: 18px 10px;
+}
+
+.voice-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.needs-setup-btn {
+  position: relative;
+  border-color: var(--tomato-dark);
+  box-shadow: 0 0 0 0 rgba(217, 65, 44, 0.45);
+  animation: setupPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes setupPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(217, 65, 44, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(217, 65, 44, 0.14);
+  }
+}
+
+.status-pill.is-setup {
+  background: var(--paper-card);
+  color: var(--tomato-dark);
+  border-color: var(--tomato);
 }
 
 .convo-turn {
@@ -1281,6 +1329,7 @@ select:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .app-shell,
   .panel-card:not([hidden]),
+  .needs-setup-btn,
   .mic-trigger.is-listening .mic-ring,
   .equalizer.is-active .eq-bar,
   .equalizer.is-speaking .eq-bar,

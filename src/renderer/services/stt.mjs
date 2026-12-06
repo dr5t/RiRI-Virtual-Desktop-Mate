@@ -51,7 +51,7 @@ export function captureOneCommand({
     if (!started?.ok) {
       finished = true;
       cleanup();
-      if (onError) onError({ code: started?.code || 'MODELS_MISSING', message: started?.message || 'Offline STT unavailable.' });
+      if (onError) onError({ code: started?.code || 'MODELS_MISSING', message: started?.message || 'Offline speech models missing. Open Setup to download.' });
       return;
     }
 

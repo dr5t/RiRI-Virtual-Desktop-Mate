@@ -18,6 +18,7 @@ const { createStore } = require('./store');
 const { getCloudStatus, syncCloudReminders } = require('./cloudSync');
 const { createSpeechEngine } = require('./speechEngine');
 const { createLocalLlmManager } = require('./localLlm');
+const { createPackDownloadManager } = require('./speechModels');
 const {
   getPlatformAdapter,
   openBrowserSearch,
@@ -30,6 +31,7 @@ let tray = null;
 let store = null;
 let speechEngine = null;
 let localLlm = null;
+let packManager = null;
 let isQuitting = false;
 
 function isTrustedSender(event) {
@@ -375,6 +377,22 @@ function registerHandlers() {
     const history = Array.isArray(payload.history) ? payload.history.slice(-6) : [];
     return localLlm.answerQuestion({ prompt: payload.prompt, history });
   }));
+  ipcMain.handle('deskmate:pack-status', safeIpc(() => packManager.getAllStatuses()));
+  ipcMain.handle('deskmate:pack-download', safeIpc((_e, kind) => {
+    if (kind !== 'speech' && kind !== 'tts') throw new Error('Invalid model pack kind.');
+    return packManager.startDownload(kind);
+  }));
+  ipcMain.handle('deskmate:pack-cancel', safeIpc((_e, kind) => {
+    if (kind !== 'speech' && kind !== 'tts') throw new Error('Invalid model pack kind.');
+    return packManager.cancelDownload(kind);
+  }));
+  ipcMain.handle('deskmate:tts-offline-speak', safeIpc((_e, payload) => {
+    if (!payload || typeof payload !== 'object' || typeof payload.text !== 'string') {
+      throw new Error('Invalid TTS payload.');
+    }
+    const lang = payload.lang === 'hi' ? 'hi' : 'en';
+    return packManager.synthesizeOfflineTts({ text: payload.text, lang });
+  }));
 
   ipcMain.handle('deskmate:show-window', safeIpc(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -442,6 +460,9 @@ app.on('before-quit', () => {
   if (localLlm) {
     localLlm.dispose().catch(() => {});
   }
+  if (packManager) {
+    packManager.cancelAll();
+  }
 });
 
 app.whenReady().then(() => {
@@ -453,6 +474,14 @@ app.whenReady().then(() => {
   ];
   store = createStore(path.join(userDataDir, 'deskmate-data.json'));
   speechEngine = createSpeechEngine({ searchDirs: modelSearchDirs });
+  packManager = createPackDownloadManager({
+    searchDirs: modelSearchDirs,
+    onProgress: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('deskmate:pack-progress', status);
+      }
+    }
+  });
   localLlm = createLocalLlmManager({
     searchDirs: modelSearchDirs,
     onProgress: (status) => {

@@ -1,5 +1,5 @@
 import { captureOneCommand } from './services/stt.mjs';
-import { speakResponse as ttsSpeak, speakAndWait, getSpeechVoiceCapabilities } from './services/tts.mjs';
+import { speakResponse as ttsSpeak, speakAndWait, stopAllSpeech, getSpeechVoiceCapabilities, listSelectableVoices } from './services/tts.mjs';
 import { playListeningCue, playDeactivationCue } from './services/audioCue.mjs';
 import { createWakeWordController, matchesWakePhrase, extractPostWakeCommand } from './services/wakeWord.mjs';
 import { proposeIntentWithLLM, detectLocalOllama, validateLlmEndpoint } from './services/llm.mjs';
@@ -28,7 +28,9 @@ export {
   formatClockIST,
   formatTimeIST,
   speakAndWait,
+  stopAllSpeech,
   getSpeechVoiceCapabilities,
+  listSelectableVoices,
   playListeningCue,
   playDeactivationCue,
   createWakeWordController,
@@ -204,6 +206,29 @@ export async function askLocalLlm(prompt, history = []) {
     return { ok: false, error: 'Built-in local AI is unavailable outside Electron.' };
   }
   return bridge.askLocalLlm({ prompt, history });
+}
+
+export async function getPackStatuses() {
+  const bridge = getBridge();
+  if (!bridge?.getPackStatuses) {
+    return {
+      speech: { kind: 'speech', state: 'missing', percent: 0, receivedBytes: 0, totalBytes: 208201236, error: 'Requires Electron app.' },
+      tts: { kind: 'tts', state: 'missing', percent: 0, receivedBytes: 0, totalBytes: 134464356, error: 'Requires Electron app.' }
+    };
+  }
+  return bridge.getPackStatuses();
+}
+
+export async function startPackDownload(kind) {
+  const bridge = getBridge();
+  if (!bridge?.startPackDownload) return { kind, state: 'error', error: 'Requires Electron app.' };
+  return bridge.startPackDownload(kind);
+}
+
+export async function cancelPackDownload(kind) {
+  const bridge = getBridge();
+  if (!bridge?.cancelPackDownload) return { ok: false };
+  return bridge.cancelPackDownload(kind);
 }
 
 export async function executeCommand(intent, deps = {}) {

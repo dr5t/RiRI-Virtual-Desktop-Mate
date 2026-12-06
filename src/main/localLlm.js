@@ -126,6 +126,16 @@ function createLocalLlmManager({
     const destPath = path.join(targetDir(), 'llm', modelSpec.filename);
     const partPath = `${destPath}.part`;
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    try {
+      const st = fs.statfsSync(path.dirname(destPath));
+      const freeBytes = Number(st.bavail) * Number(st.bsize);
+      if (Number.isFinite(freeBytes) && freeBytes < modelSpec.sizeBytes + 100 * 1024 * 1024) {
+        state = 'error';
+        errorMessage = 'Insufficient disk space for Qwen 2.5 1.5B (~1.2 GB free required).';
+        emit();
+        return getStatus();
+      }
+    } catch {}
     try { fs.unlinkSync(partPath); } catch {}
 
     downloadController = new AbortController();

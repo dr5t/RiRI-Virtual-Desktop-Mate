@@ -181,14 +181,18 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
         modelsDir: info.modelsDir,
         message: info.ready
           ? `Offline speech ready (Wake: ${info.wakeModel}; STT: ${info.sttModel}).`
-          : 'Offline speech models missing. Run "npm run setup:models" to download local VAD + Whisper models.'
+          : 'Offline voice models not downloaded yet. Open Setup to download (~198.6 MiB); typed commands work anytime.'
       };
     },
 
     startWake() {
       const info = inspect();
       if (!info.wakeReady) {
-        return { ok: false, code: 'MODELS_MISSING', message: 'Offline wake models missing. Run "npm run setup:models".' };
+        return {
+          ok: false,
+          code: 'MODELS_MISSING',
+          message: 'Offline wake models not downloaded yet. Download them in Setup; typed commands work anytime.'
+        };
       }
       if (!wakeRec) wakeRec = makeWhisperRecognizer(info.found.wakeSpec, 'en');
       if (!wakeVad) {
@@ -252,7 +256,11 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
     startCommand({ lang = 'auto' } = {}) {
       const info = inspect();
       if (!info.sttReady) {
-        return { ok: false, code: 'MODELS_MISSING', message: 'Offline speech models missing. Run "npm run setup:models".' };
+        return {
+          ok: false,
+          code: 'MODELS_MISSING',
+          message: 'Offline speech models not downloaded yet. Download them in Setup; typed commands work anytime.'
+        };
       }
       cmdLang = mapLangPref(lang);
       getSttRecognizer(info.found.sttSpec, cmdLang);

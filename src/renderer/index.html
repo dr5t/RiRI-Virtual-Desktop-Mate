@@ -134,7 +134,7 @@
                 <span id="status-message">Console ready. Typed commands work anytime.</span>
               </div>
               <div class="banner-actions">
-                <button type="button" id="open-ai-setup-btn" class="small-btn" hidden>Setup Local AI</button>
+                <button type="button" id="open-ai-setup-btn" class="small-btn primary-btn" hidden>Open Setup</button>
                 <button type="button" id="stop-convo-btn" class="small-btn" hidden>End Voice</button>
                 <button type="button" id="due-complete-btn" class="small-btn primary-btn" hidden>Complete</button>
                 <button type="button" id="due-snooze-btn" class="small-btn" hidden>Snooze 10m</button>
@@ -147,7 +147,9 @@
           </div>
         </div>
 
-        <ul class="conversation-feed" id="conversation-log" hidden aria-label="Conversation turns"></ul>
+        <ul class="conversation-feed" id="conversation-log" aria-label="Conversation turns">
+          <li class="convo-empty" id="convo-empty">Transcript and assistant answers appear here. Try typing a command, asking a question, or using a quick chip below.</li>
+        </ul>
 
         <form id="command-form" class="command-bar">
           <label class="sr-only" for="command-input">Command input</label>
@@ -187,6 +189,7 @@
               <p class="panel-subtitle" id="tasks-panel-sub">Times shown in Asia/Kolkata (IST). Cloud fallback: <strong id="cloud-inline-status">Unavailable</strong>.</p>
             </div>
             <div class="panel-header-actions">
+              <button type="button" id="add-reminder-desk-btn" class="small-btn primary-btn">Add Reminder</button>
               <button type="button" id="open-tasks-btn" class="small-btn">Manage Tasks</button>
               <div class="filter-group" id="task-filter-group" hidden role="group" aria-label="Filter tasks">
                 <button type="button" class="filter-btn is-active" data-filter="all">All</button>
@@ -277,10 +280,18 @@
               </div>
               <div class="setup-row">
                 <div>
-                  <strong>Hindi System Voice (TTS)</strong>
+                  <strong>Voice Output (Female Default)</strong>
                   <p class="hint-text" id="hindi-voice-status">Checking system voices...</p>
                 </div>
                 <span class="count-tag" id="tray-badge">TRAY ON</span>
+              </div>
+              <div class="setup-subblock">
+                <label class="field-label" for="tts-voice-select">Selected Voice</label>
+                <div class="voice-controls-row">
+                  <select id="tts-voice-select" class="lang-select"></select>
+                  <button type="button" id="tts-preview-en" class="small-btn">Preview EN</button>
+                  <button type="button" id="tts-preview-hi" class="small-btn">Preview HI</button>
+                </div>
               </div>
               <div class="setup-row">
                 <div>
@@ -299,6 +310,18 @@
               </div>
             </div>
 
+            <div class="setup-box" id="speech-pack-box">
+              <h3>Voice Models (Wake &amp; Offline STT)</h3>
+              <p class="hint-text">Models: <strong>Silero VAD + Whisper Base (int8)</strong> &middot; Download: 198.6 MiB (~208 MB) &middot; Storage: ~445 MB free disk &middot; RAM: ~450 MB &middot; License: MIT / Apache-2.0.</p>
+              <p class="hint-text" id="speech-pack-status">Checking voice model files...</p>
+              <progress id="speech-pack-progress" class="model-progress" max="100" value="0" hidden></progress>
+              <div class="banner-actions">
+                <button type="button" id="speech-pack-download-btn" class="small-btn primary-btn">Download (~198.6 MiB)</button>
+                <button type="button" id="speech-pack-cancel-btn" class="small-btn" hidden>Cancel</button>
+                <button type="button" id="speech-pack-retry-btn" class="small-btn primary-btn" hidden>Retry Download</button>
+              </div>
+            </div>
+
             <div class="setup-box" id="local-ai-box">
               <h3>Built-in Offline AI (No Ollama / No API Key)</h3>
               <p class="hint-text">Model: <strong>Qwen 2.5 1.5B Instruct (Q4_K_M GGUF)</strong> &middot; Download: 1.04 GiB (~1.12 GB) &middot; Storage: ~1.2 GB free disk &middot; RAM: ~2.0 GB &middot; License: Apache-2.0 &middot; Languages: English, Hindi, Hinglish.</p>
@@ -308,6 +331,18 @@
                 <button type="button" id="local-llm-download-btn" class="small-btn primary-btn">Download (~1.04 GiB)</button>
                 <button type="button" id="local-llm-cancel-btn" class="small-btn" hidden>Cancel</button>
                 <button type="button" id="local-llm-retry-btn" class="small-btn primary-btn" hidden>Retry Download</button>
+              </div>
+            </div>
+
+            <div class="setup-box" id="tts-pack-box">
+              <h3>Offline Female Voice Pack (Optional)</h3>
+              <p class="hint-text">Models: <strong>Piper Amy (EN) + Priyamvada (HI)</strong> &middot; Download: 128.2 MiB (~134 MB) &middot; Storage: ~160 MB free disk &middot; License: MIT.</p>
+              <p class="hint-text" id="tts-pack-status">Checking offline neural voice pack...</p>
+              <progress id="tts-pack-progress" class="model-progress" max="100" value="0" hidden></progress>
+              <div class="banner-actions">
+                <button type="button" id="tts-pack-download-btn" class="small-btn primary-btn">Download (~128.2 MiB)</button>
+                <button type="button" id="tts-pack-cancel-btn" class="small-btn" hidden>Cancel</button>
+                <button type="button" id="tts-pack-retry-btn" class="small-btn primary-btn" hidden>Retry Download</button>
               </div>
             </div>
           </div>

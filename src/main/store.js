@@ -40,6 +40,7 @@ function defaultState() {
       spokenReplies: true,
       soundCues: true,
       followUpTimeoutSec: 8,
+      preferredVoice: 'auto',
       preferredBrowser: 'default',
       speechLang: 'auto',
       handsFreeWake: false,
@@ -93,6 +94,10 @@ function sanitizeState(raw) {
       spokenReplies: typeof s.spokenReplies === 'boolean' ? s.spokenReplies : true,
       soundCues: typeof s.soundCues === 'boolean' ? s.soundCues : true,
       followUpTimeoutSec,
+      preferredVoice:
+        typeof s.preferredVoice === 'string' && s.preferredVoice.trim()
+          ? s.preferredVoice.replace(/[\r\n\0]/g, '').trim().slice(0, 80)
+          : 'auto',
       preferredBrowser: ALLOWED_BROWSERS.has(s.preferredBrowser) ? s.preferredBrowser : 'default',
       speechLang: ALLOWED_SPEECH_LANGS.has(s.speechLang) ? s.speechLang : 'auto',
       handsFreeWake: typeof s.handsFreeWake === 'boolean' ? s.handsFreeWake : false,
@@ -344,6 +349,10 @@ function createStore(filePath) {
         spokenReplies: typeof nextSettings.spokenReplies === 'boolean' ? nextSettings.spokenReplies : cur.spokenReplies,
         soundCues: typeof nextSettings.soundCues === 'boolean' ? nextSettings.soundCues : cur.soundCues,
         followUpTimeoutSec: clampedTimeout,
+        preferredVoice:
+          typeof nextSettings.preferredVoice === 'string' && nextSettings.preferredVoice.trim()
+            ? nextSettings.preferredVoice.replace(/[\r\n\0]/g, '').trim().slice(0, 80)
+            : cur.preferredVoice,
         preferredBrowser: ALLOWED_BROWSERS.has(nextSettings.preferredBrowser) ? nextSettings.preferredBrowser : cur.preferredBrowser,
         speechLang: ALLOWED_SPEECH_LANGS.has(nextSettings.speechLang) ? nextSettings.speechLang : cur.speechLang,
         handsFreeWake: typeof nextSettings.handsFreeWake === 'boolean' ? nextSettings.handsFreeWake : cur.handsFreeWake,

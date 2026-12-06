@@ -43,6 +43,16 @@ contextBridge.exposeInMainWorld('deskmateAPI', {
     ipcRenderer.on('deskmate:llm-local-progress', listener);
     return () => ipcRenderer.removeListener('deskmate:llm-local-progress', listener);
   },
+  getPackStatuses: () => ipcRenderer.invoke('deskmate:pack-status'),
+  startPackDownload: (kind) => ipcRenderer.invoke('deskmate:pack-download', kind),
+  cancelPackDownload: (kind) => ipcRenderer.invoke('deskmate:pack-cancel', kind),
+  onPackProgress: (handler) => {
+    if (typeof handler !== 'function') return () => {};
+    const listener = (_event, payload) => handler(payload);
+    ipcRenderer.on('deskmate:pack-progress', listener);
+    return () => ipcRenderer.removeListener('deskmate:pack-progress', listener);
+  },
+  synthesizeOfflineTts: (payload) => ipcRenderer.invoke('deskmate:tts-offline-speak', payload),
   showWindow: () => ipcRenderer.invoke('deskmate:show-window'),
   onTrayAction: (handler) => {
     if (typeof handler !== 'function') return () => {};

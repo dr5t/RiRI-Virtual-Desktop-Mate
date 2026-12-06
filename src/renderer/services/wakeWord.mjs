@@ -53,7 +53,8 @@ export function createWakeWordController({
     const startRes = await api.startWakeDetector();
     if (!startRes?.ok) {
       enabled = false;
-      emitState('unsupported', startRes?.message || 'Offline wake models are not installed.');
+      const missing = startRes?.code === 'MODELS_MISSING';
+      emitState(missing ? 'model-missing' : 'unsupported', startRes?.message || 'Offline wake models are missing.');
       if (onError) onError({ code: startRes?.code || 'MODELS_MISSING', message: startRes?.message });
       return;
     }

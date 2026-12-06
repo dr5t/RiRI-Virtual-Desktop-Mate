@@ -4,7 +4,9 @@ import {
   startListening,
   speakResponse,
   speakAndWait,
+  stopAllSpeech,
   getSpeechVoiceCapabilities,
+  listSelectableVoices,
   playListeningCue,
   playDeactivationCue,
   createWakeWordController,
@@ -37,6 +39,9 @@ import {
   startLocalLlmDownload,
   cancelLocalLlmDownload,
   askLocalLlm,
+  getPackStatuses,
+  startPackDownload,
+  cancelPackDownload,
   parseDueTime,
   formatDueTime,
   formatClockIST
@@ -55,6 +60,7 @@ const state = {
     spokenReplies: true,
     soundCues: true,
     followUpTimeoutSec: 8,
+    preferredVoice: 'auto',
     preferredBrowser: 'default',
     speechLang: 'auto',
     handsFreeWake: false,
@@ -73,6 +79,10 @@ const state = {
   llmApiKey: '',
   chatHistory: [],
   localLlmStatus: { state: 'missing', percent: 0, receivedBytes: 0, totalBytes: 1117320736, error: '' },
+  packStatuses: {
+    speech: { kind: 'speech', state: 'missing', percent: 0, receivedBytes: 0, totalBytes: 208201236, error: '' },
+    tts: { kind: 'tts', state: 'missing', percent: 0, receivedBytes: 0, totalBytes: 134464356, error: '' }
+  },
   activeView: 'desk',
   taskFilter: 'all',
   listeningSession: null,
@@ -106,6 +116,7 @@ const els = {
   deskMain: document.getElementById('desk-main'),
   consoleDeck: document.getElementById('console-deck'),
   conversationLog: document.getElementById('conversation-log'),
+  convoEmpty: document.getElementById('convo-empty'),
   consoleModePill: document.getElementById('console-mode-pill'),
   equalizer: document.getElementById('equalizer'),
   wakeToggle: document.getElementById('wake-toggle'),
@@ -136,6 +147,7 @@ const els = {
   exampleChips: document.getElementById('example-chips'),
   tasksPanel: document.getElementById('tasks-panel'),
   tasksPanelTitle: document.getElementById('tasks-panel-title'),
+  addReminderDeskBtn: document.getElementById('add-reminder-desk-btn'),
   openTasksBtn: document.getElementById('open-tasks-btn'),
   cloudInlineStatus: document.getElementById('cloud-inline-status'),
   taskFilterGroup: document.getElementById('task-filter-group'),
@@ -147,6 +159,9 @@ const els = {
   loginStateLabel: document.getElementById('login-state-label'),
   loginStatusHint: document.getElementById('login-status-hint'),
   hindiVoiceStatus: document.getElementById('hindi-voice-status'),
+  ttsVoiceSelect: document.getElementById('tts-voice-select'),
+  ttsPreviewEn: document.getElementById('tts-preview-en'),
+  ttsPreviewHi: document.getElementById('tts-preview-hi'),
   trayBadge: document.getElementById('tray-badge'),
   followUpTimeoutSelect: document.getElementById('followup-timeout-select'),
   cloudSetupStatus: document.getElementById('cloud-setup-status'),
@@ -172,6 +187,16 @@ const els = {
   localLlmDownloadBtn: document.getElementById('local-llm-download-btn'),
   localLlmCancelBtn: document.getElementById('local-llm-cancel-btn'),
   localLlmRetryBtn: document.getElementById('local-llm-retry-btn'),
+  speechPackStatus: document.getElementById('speech-pack-status'),
+  speechPackProgress: document.getElementById('speech-pack-progress'),
+  speechPackDownloadBtn: document.getElementById('speech-pack-download-btn'),
+  speechPackCancelBtn: document.getElementById('speech-pack-cancel-btn'),
+  speechPackRetryBtn: document.getElementById('speech-pack-retry-btn'),
+  ttsPackStatus: document.getElementById('tts-pack-status'),
+  ttsPackProgress: document.getElementById('tts-pack-progress'),
+  ttsPackDownloadBtn: document.getElementById('tts-pack-download-btn'),
+  ttsPackCancelBtn: document.getElementById('tts-pack-cancel-btn'),
+  ttsPackRetryBtn: document.getElementById('tts-pack-retry-btn'),
   appsGrid: document.getElementById('apps-grid'),
   filterBtns: Array.from(document.querySelectorAll('.filter-btn')),
   taskForm: document.getElementById('task-form'),
@@ -203,7 +228,9 @@ const wakeController = createWakeWordController({
   },
   onStateChange: ({ status, detail }) => {
     els.wakeStatusText.textContent = detail;
-    if (status === 'unsupported') {
+    if (status === 'model-missing') {
+      state.lastMicErrorMode = 'setup-required';
+    } else if (status === 'unsupported') {
       state.lastMicErrorMode = /permission|denied/i.test(detail) ? 'permission-error' : 'unsupported';
     } else {
       state.lastMicErrorMode = null;
@@ -211,8 +238,9 @@ const wakeController = createWakeWordController({
     if (!state.listeningSession) {
       if (status === 'listening-wake') setMode('wake');
       else if (status === 'muted') setMode('muted');
+      else if (status === 'model-missing') setMode('setup-required');
       else if (status === 'unsupported') setMode(state.lastMicErrorMode);
-      else setMode('asleep');
+      else setMode(resolveIdleMode());
     }
     renderWakeControls();
   },
@@ -221,9 +249,14 @@ const wakeController = createWakeWordController({
   },
   onError: async (err) => {
     state.settings = await saveSettings({ handsFreeWake: false });
-    state.lastMicErrorMode = err?.code === 'not-allowed' ? 'permission-error' : 'unsupported';
+    const missing = err?.code === 'MODELS_MISSING';
+    state.lastMicErrorMode = missing
+      ? 'setup-required'
+      : err?.code === 'not-allowed'
+        ? 'permission-error'
+        : 'unsupported';
     renderWakeControls();
-    setStatus(err.message, { ok: false, errorMode: state.lastMicErrorMode });
+    setStatus(err.message, { ok: false, errorMode: state.lastMicErrorMode, showAiSetup: missing });
   }
 });
 
@@ -235,6 +268,7 @@ function updateClock() {
 
 function resolveIdleMode() {
   if (state.settings.micMuted) return 'muted';
+  if (state.packStatuses?.speech?.state !== 'ready') return 'setup-required';
   if (state.lastMicErrorMode) return state.lastMicErrorMode;
   if (state.powerSleeping) return 'asleep';
   if (wakeController.getState().status === 'listening-wake') return 'wake';
@@ -249,12 +283,20 @@ function setMode(mode) {
     'is-wake',
     'is-asleep',
     'is-muted',
-    'is-thinking'
+    'is-thinking',
+    'is-setup'
   );
   els.equalizer.classList.remove('is-active', 'is-speaking');
   els.micButton.classList.remove('is-listening');
   els.micButton.setAttribute('aria-pressed', 'false');
   els.stopConvoBtn.hidden = !state.conversationActive;
+
+  if (mode === 'setup-required') {
+    els.consoleModePill.textContent = 'SETUP REQUIRED';
+    els.consoleModePill.classList.add('is-setup');
+    els.micLabel.textContent = 'Setup Models';
+    return;
+  }
 
   if (mode === 'thinking') {
     els.consoleModePill.textContent = 'THINKING';
@@ -346,10 +388,13 @@ function setStatus(
 
 function speakIfEnabled(text, lang = 'auto') {
   if (!state.settings.spokenReplies || state.settings.micMuted || !text) return;
+  const offlinePiperReady = state.packStatuses?.tts?.state === 'ready';
   const result = speakResponse(text, {
     enabled: state.settings.spokenReplies,
     muted: state.settings.micMuted,
     lang,
+    preferredVoice: state.settings.preferredVoice || 'auto',
+    offlinePiperReady,
     onStart: () => {
       if (!state.listeningSession && !els.consoleModePill.classList.contains('is-error')) {
         setMode('speaking');
@@ -357,7 +402,7 @@ function speakIfEnabled(text, lang = 'auto') {
     },
     onEnd: () => {
       if (!state.listeningSession && els.consoleModePill.classList.contains('is-speaking')) {
-        setMode(wakeController.getState().status === 'listening-wake' ? 'wake' : 'ready');
+        setMode(resolveIdleMode());
       }
     }
   });
@@ -367,14 +412,29 @@ function speakIfEnabled(text, lang = 'auto') {
 }
 
 function renderVoiceCapabilities() {
-  const caps = getSpeechVoiceCapabilities();
+  const offlinePiperReady = state.packStatuses?.tts?.state === 'ready';
+  const options = listSelectableVoices({ offlinePiperReady });
+  const prevVal = state.settings.preferredVoice || 'auto';
+  els.ttsVoiceSelect.innerHTML = '';
+  for (const item of options) {
+    const opt = document.createElement('option');
+    opt.value = item.value;
+    opt.textContent = item.label;
+    els.ttsVoiceSelect.appendChild(opt);
+  }
+  els.ttsVoiceSelect.value = options.some((o) => o.value === prevVal) ? prevVal : 'auto';
+
+  const caps = getSpeechVoiceCapabilities(undefined, {
+    preferredVoice: els.ttsVoiceSelect.value,
+    offlinePiperReady
+  });
   if (!caps.available) {
-    els.hindiVoiceStatus.textContent = 'Speech synthesis is unavailable in this runtime.';
+    els.hindiVoiceStatus.textContent = 'Speech synthesis unavailable. Download the optional offline voice pack below.';
     return;
   }
-  els.hindiVoiceStatus.textContent = caps.hindiVoiceAvailable
-    ? `Hindi system voice ready: ${caps.hindiVoiceName}.`
-    : 'No Hindi system voice installed; Hindi replies fall back to default voice.';
+  const enLabel = caps.englishVoiceName || 'Default';
+  const hiLabel = caps.hindiVoiceAvailable ? caps.hindiVoiceName : 'Fallback (or optional Piper Hindi)';
+  els.hindiVoiceStatus.textContent = `Active female defaults — EN: ${enLabel} | HI: ${hiLabel}`;
 }
 
 function renderSettings() {
@@ -516,6 +576,7 @@ function renderTasks() {
     if (effectiveFilter === 'done') return task.completed;
     return true;
   });
+  els.addReminderDeskBtn.hidden = !isDeskView;
   const filtered = isDeskView ? allFiltered.slice(0, 6) : allFiltered;
 
   els.tasksList.innerHTML = '';
@@ -761,6 +822,7 @@ function renderHistory() {
 
 function appendConversationTurn(userText, assistantText) {
   if (!userText && !assistantText) return;
+  if (els.convoEmpty) els.convoEmpty.hidden = true;
   const turns = [
     ...(userText ? [{ role: 'YOU', text: userText, assistant: false }] : []),
     ...(assistantText ? [{ role: 'DESKMATE', text: assistantText, assistant: true }] : [])
@@ -802,10 +864,13 @@ function applyView(view) {
 
 async function speakReplyAndAwait(text, lang = 'auto') {
   if (!state.settings.spokenReplies || state.settings.micMuted || !text) return;
+  const offlinePiperReady = state.packStatuses?.tts?.state === 'ready';
   await speakAndWait(text, {
     enabled: state.settings.spokenReplies,
     muted: state.settings.micMuted,
     lang,
+    preferredVoice: state.settings.preferredVoice || 'auto',
+    offlinePiperReady,
     onStart: () => {
       if (!state.listeningSession && !els.consoleModePill.classList.contains('is-error')) {
         setMode('speaking');
@@ -887,36 +952,82 @@ async function runIntent(intent, rawLabel, { confirmed = false, waitForSpeech = 
   return outcome;
 }
 
-function renderLocalLlmSetup() {
-  const st = state.localLlmStatus || { state: 'missing', percent: 0, receivedBytes: 0, totalBytes: 1117320736 };
+function renderPackCard({ statusObj, statusEl, progressEl, downloadBtn, cancelBtn, retryBtn, downloadLabel, readyLabel, missingLabel, defaultTotalBytes }) {
+  const st = statusObj || { state: 'missing', percent: 0, receivedBytes: 0, totalBytes: defaultTotalBytes };
   const isDownloading = st.state === 'downloading';
   const isReady = st.state === 'ready';
   const isRetry = st.state === 'error' || st.state === 'cancelled';
 
-  els.localLlmDownloadBtn.hidden = isDownloading || isReady || isRetry;
-  els.localLlmCancelBtn.hidden = !isDownloading;
-  els.localLlmRetryBtn.hidden = !isRetry;
-  els.localLlmProgress.hidden = !isDownloading;
+  downloadBtn.hidden = isDownloading || isRetry;
+  downloadBtn.disabled = isReady || isDownloading;
+  downloadBtn.textContent = isReady ? 'Configured' : downloadLabel;
+  downloadBtn.classList.toggle('needs-setup-btn', !isReady && !isDownloading && !isRetry);
+  cancelBtn.hidden = !isDownloading;
+  retryBtn.hidden = !isRetry;
+  retryBtn.classList.toggle('needs-setup-btn', isRetry);
+  progressEl.hidden = !isDownloading;
+
   if (isDownloading) {
-    els.localLlmProgress.value = Number(st.percent || 0);
+    progressEl.value = Number(st.percent || 0);
     const gotMb = Math.round((st.receivedBytes || 0) / 1048576);
-    const totalMb = Math.round((st.totalBytes || 1117320736) / 1048576);
-    els.localLlmStatus.textContent = `Downloading offline model: ${gotMb} / ${totalMb} MiB (${st.percent || 0}%)...`;
+    const totalMb = Math.round((st.totalBytes || defaultTotalBytes) / 1048576);
+    statusEl.textContent = `Downloading: ${gotMb} / ${totalMb} MiB (${st.percent || 0}%)...`;
     return;
   }
   if (isReady) {
-    els.localLlmStatus.textContent = 'Ready: offline AI answers active (zero uploads, no API key required).';
+    statusEl.textContent = readyLabel;
     return;
   }
   if (st.state === 'cancelled') {
-    els.localLlmStatus.textContent = 'Download cancelled. Retry anytime to enable offline AI answers.';
+    statusEl.textContent = 'Download cancelled. Retry anytime to install.';
     return;
   }
   if (st.state === 'error') {
-    els.localLlmStatus.textContent = `Download error: ${st.error || 'Could not download model.'} Check connection and retry.`;
+    statusEl.textContent = `Download error: ${st.error || 'Could not download model.'}`;
     return;
   }
-  els.localLlmStatus.textContent = 'Not installed yet. Built-in commands work without it; download (~1.04 GiB) for offline AI Q&A.';
+  statusEl.textContent = missingLabel;
+}
+
+function renderAllModelPacks() {
+  renderPackCard({
+    statusObj: state.packStatuses.speech,
+    statusEl: els.speechPackStatus,
+    progressEl: els.speechPackProgress,
+    downloadBtn: els.speechPackDownloadBtn,
+    cancelBtn: els.speechPackCancelBtn,
+    retryBtn: els.speechPackRetryBtn,
+    downloadLabel: 'Download (~198.6 MiB)',
+    readyLabel: `Configured (${state.packStatuses.speech?.activeModel || 'whisper'} ready offline).`,
+    missingLabel: 'Not installed yet. Required only for wake word & offline voice input; typed commands work without it.',
+    defaultTotalBytes: 208201236
+  });
+
+  renderPackCard({
+    statusObj: state.localLlmStatus,
+    statusEl: els.localLlmStatus,
+    progressEl: els.localLlmProgress,
+    downloadBtn: els.localLlmDownloadBtn,
+    cancelBtn: els.localLlmCancelBtn,
+    retryBtn: els.localLlmRetryBtn,
+    downloadLabel: 'Download (~1.04 GiB)',
+    readyLabel: 'Configured: offline AI answers active (zero uploads, no API key required).',
+    missingLabel: 'Not installed yet. Download (~1.04 GiB) for offline English, Hindi, and Hinglish Q&A.',
+    defaultTotalBytes: 1117320736
+  });
+
+  renderPackCard({
+    statusObj: state.packStatuses.tts,
+    statusEl: els.ttsPackStatus,
+    progressEl: els.ttsPackProgress,
+    downloadBtn: els.ttsPackDownloadBtn,
+    cancelBtn: els.ttsPackCancelBtn,
+    retryBtn: els.ttsPackRetryBtn,
+    downloadLabel: 'Download (~128.2 MiB)',
+    readyLabel: 'Configured: Piper Amy (EN) & Priyamvada (HI) offline female voices ready.',
+    missingLabel: 'Optional: system female voices work without it. Download for consistent offline neural voices.',
+    defaultTotalBytes: 134464356
+  });
 }
 
 async function runTextCommand(rawText, { waitForSpeech = false } = {}) {
@@ -1082,15 +1193,17 @@ async function captureSpokenCommand({ isFollowUp = false } = {}) {
       }
       state.listeningSession = null;
       state.conversationActive = false;
-      const errMode = err?.code === 'not-allowed'
-        ? 'permission-error'
-        : err?.code === 'audio-capture' || err?.code === 'MODELS_MISSING' || err?.code === 'UNSUPPORTED'
-          ? 'unsupported'
-          : 'error';
-      if (errMode === 'permission-error' || errMode === 'unsupported') {
+      const errMode = err?.code === 'MODELS_MISSING'
+        ? 'setup-required'
+        : err?.code === 'not-allowed'
+          ? 'permission-error'
+          : err?.code === 'audio-capture' || err?.code === 'UNSUPPORTED'
+            ? 'unsupported'
+            : 'error';
+      if (errMode === 'setup-required' || errMode === 'permission-error' || errMode === 'unsupported') {
         state.lastMicErrorMode = errMode;
       }
-      setStatus(err.message, { ok: false, errorMode: errMode });
+      setStatus(err.message, { ok: false, errorMode: errMode, showAiSetup: errMode === 'setup-required' });
       els.commandInput.focus();
       await wakeController.resumeAfterCommand();
     }
@@ -1117,6 +1230,8 @@ async function triggerWakeActivation(trailingCommand = '') {
     enabled: state.settings.spokenReplies,
     muted: state.settings.micMuted,
     lang: 'en',
+    preferredVoice: state.settings.preferredVoice || 'auto',
+    offlinePiperReady: state.packStatuses?.tts?.state === 'ready',
     onStart: () => setMode('speaking')
   });
 
@@ -1151,7 +1266,7 @@ async function toggleSpokenReplies() {
   const next = !state.settings.spokenReplies;
   state.settings = await saveSettings({ spokenReplies: next });
   renderSettings();
-  if (!next && window.speechSynthesis) window.speechSynthesis.cancel();
+  if (!next) stopAllSpeech();
   setStatus(`Spoken replies turned ${next ? 'ON' : 'OFF'}.`, { ok: true });
   if (next) speakIfEnabled('Spoken replies enabled.', 'en');
 }
@@ -1188,7 +1303,7 @@ async function toggleMuteMic() {
     state.listeningSession.stop();
     state.listeningSession = null;
   }
-  if (next && window.speechSynthesis) window.speechSynthesis.cancel();
+  if (next) stopAllSpeech();
   setStatus(next ? 'Microphone muted. Typed commands stay active.' : 'Microphone unmuted.', { ok: true });
 }
 
@@ -1293,7 +1408,48 @@ function bindEvents() {
     setStatus(`Speech input language set to ${els.speechLangSelect.value}.`, { ok: true });
   });
 
+  els.addReminderDeskBtn.addEventListener('click', () => {
+    applyView('tasks');
+    els.taskTitleInput.focus();
+  });
+
   els.openTasksBtn.addEventListener('click', () => applyView('tasks'));
+
+  els.ttsVoiceSelect.addEventListener('change', async () => {
+    state.settings = await saveSettings({ preferredVoice: els.ttsVoiceSelect.value });
+    renderVoiceCapabilities();
+    setStatus(`Voice preference updated (${els.ttsVoiceSelect.options[els.ttsVoiceSelect.selectedIndex]?.textContent || 'Auto'}).`, { ok: true });
+  });
+
+  els.ttsPreviewEn.addEventListener('click', () => {
+    if (state.settings.micMuted) {
+      setStatus('Microphone/output is muted. Unmute to preview voice.', { ok: false, errorMode: 'muted' });
+      return;
+    }
+    const r = speakResponse("Hmm, what's on today? Ready to help with your tasks and notes.", {
+      enabled: true,
+      muted: false,
+      lang: 'en',
+      preferredVoice: state.settings.preferredVoice || 'auto',
+      offlinePiperReady: state.packStatuses?.tts?.state === 'ready'
+    });
+    setStatus(r.spoken ? `Previewing English voice: ${r.voiceName || 'Default'}.` : 'Speech preview unavailable.', { ok: r.spoken });
+  });
+
+  els.ttsPreviewHi.addEventListener('click', () => {
+    if (state.settings.micMuted) {
+      setStatus('Microphone/output is muted. Unmute to preview voice.', { ok: false, errorMode: 'muted' });
+      return;
+    }
+    const r = speakResponse('Namaste! Aaj DBMS revision shaam 6 baje set hai.', {
+      enabled: true,
+      muted: false,
+      lang: 'hi',
+      preferredVoice: state.settings.preferredVoice || 'auto',
+      offlinePiperReady: state.packStatuses?.tts?.state === 'ready'
+    });
+    setStatus(r.spoken ? `Previewing Hindi/Hinglish voice: ${r.voiceName || 'Default'}.` : 'Speech preview unavailable.', { ok: r.spoken });
+  });
 
   els.helpToggle.addEventListener('click', () => {
     const nextHidden = !els.helpModal.hidden;
@@ -1498,26 +1654,64 @@ function bindEvents() {
 
   els.openAiSetupBtn.addEventListener('click', () => {
     applyView('setup');
-    els.localLlmDownloadBtn.focus();
+    const targetBtn = state.packStatuses?.speech?.state !== 'ready'
+      ? els.speechPackDownloadBtn
+      : els.localLlmDownloadBtn;
+    targetBtn.focus();
   });
+
+  const handlePackDownload = async (kind) => {
+    state.packStatuses[kind] = { ...state.packStatuses[kind], state: 'downloading', percent: 0, receivedBytes: 0 };
+    renderAllModelPacks();
+    state.packStatuses[kind] = await startPackDownload(kind);
+    renderAllModelPacks();
+    renderVoiceCapabilities();
+    if (state.packStatuses[kind].state === 'ready') {
+      setStatus(
+        kind === 'speech'
+          ? 'Offline voice models configured. Wake "Hey RiRI" and Push to Talk are ready.'
+          : 'Offline female voice pack configured.',
+        { ok: true }
+      );
+      setMode(resolveIdleMode());
+    }
+  };
+
+  els.speechPackDownloadBtn.addEventListener('click', () => handlePackDownload('speech'));
+  els.speechPackRetryBtn.addEventListener('click', () => handlePackDownload('speech'));
+  els.speechPackCancelBtn.addEventListener('click', () => cancelPackDownload('speech'));
+
+  els.ttsPackDownloadBtn.addEventListener('click', () => handlePackDownload('tts'));
+  els.ttsPackRetryBtn.addEventListener('click', () => handlePackDownload('tts'));
+  els.ttsPackCancelBtn.addEventListener('click', () => cancelPackDownload('tts'));
+
+  if (window.deskmateAPI?.onPackProgress) {
+    window.deskmateAPI.onPackProgress((status) => {
+      if (status?.kind === 'speech' || status?.kind === 'tts') {
+        state.packStatuses[status.kind] = status;
+        renderAllModelPacks();
+        if (status.state === 'ready') renderVoiceCapabilities();
+      }
+    });
+  }
 
   els.localLlmDownloadBtn.addEventListener('click', async () => {
     state.localLlmStatus = { ...state.localLlmStatus, state: 'downloading', percent: 0, receivedBytes: 0 };
-    renderLocalLlmSetup();
+    renderAllModelPacks();
     state.localLlmStatus = await startLocalLlmDownload();
-    renderLocalLlmSetup();
+    renderAllModelPacks();
     if (state.localLlmStatus.state === 'ready') {
-      setStatus('Built-in offline AI model downloaded and ready.', { ok: true });
+      setStatus('Built-in offline AI model configured and ready.', { ok: true });
     }
   });
 
   els.localLlmRetryBtn.addEventListener('click', async () => {
     state.localLlmStatus = { ...state.localLlmStatus, state: 'downloading', percent: 0, receivedBytes: 0 };
-    renderLocalLlmSetup();
+    renderAllModelPacks();
     state.localLlmStatus = await startLocalLlmDownload();
-    renderLocalLlmSetup();
+    renderAllModelPacks();
     if (state.localLlmStatus.state === 'ready') {
-      setStatus('Built-in offline AI model downloaded and ready.', { ok: true });
+      setStatus('Built-in offline AI model configured and ready.', { ok: true });
     }
   });
 
@@ -1528,7 +1722,7 @@ function bindEvents() {
   if (window.deskmateAPI?.onLocalLlmProgress) {
     window.deskmateAPI.onLocalLlmProgress((status) => {
       state.localLlmStatus = status;
-      renderLocalLlmSetup();
+      renderAllModelPacks();
     });
   }
 
@@ -1620,13 +1814,14 @@ async function init() {
   bindEvents();
 
   if (window.deskmateAPI) {
-    const [loaded, browsers, apps, sys, cloud, localAi] = await Promise.all([
+    const [loaded, browsers, apps, sys, cloud, localAi, packs] = await Promise.all([
       window.deskmateAPI.loadState(),
       getAvailableBrowsers(),
       getAvailableApps(),
       window.deskmateAPI.getSystemStatus(),
       getCloudStatus(),
-      getLocalLlmStatus()
+      getLocalLlmStatus(),
+      getPackStatuses()
     ]);
     state.notes = loaded.notes || [];
     state.tasks = loaded.tasks || [];
@@ -1637,6 +1832,7 @@ async function init() {
     state.system = sys;
     state.cloudStatus = cloud;
     state.localLlmStatus = localAi;
+    state.packStatuses = packs || state.packStatuses;
   } else {
     state.browsers = await getAvailableBrowsers();
   }
@@ -1653,7 +1849,7 @@ async function init() {
   }
 
   renderSettings();
-  renderLocalLlmSetup();
+  renderAllModelPacks();
   renderWakeControls();
   renderBrowsers();
   renderApps();
@@ -1671,8 +1867,16 @@ async function init() {
   });
 
   if (state.settings.micMuted) await wakeController.setMuted(true);
-  if (state.settings.handsFreeWake) await wakeController.setEnabled(true);
-  else if (window.deskmateAPI?.getSpeechStatus) {
+  if (state.packStatuses?.speech?.state !== 'ready') {
+    els.wakeStatusText.textContent = 'Offline voice models not downloaded yet (~198.6 MiB). Open Setup to download; typed commands work anytime.';
+    setStatus('Offline voice models not downloaded yet. Open Setup to download, or type any command below.', {
+      ok: false,
+      errorMode: 'setup-required',
+      showAiSetup: true
+    });
+  } else if (state.settings.handsFreeWake) {
+    await wakeController.setEnabled(true);
+  } else if (window.deskmateAPI?.getSpeechStatus) {
     const speechInfo = await window.deskmateAPI.getSpeechStatus();
     els.wakeStatusText.textContent = speechInfo.message;
   }

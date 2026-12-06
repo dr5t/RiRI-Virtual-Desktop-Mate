@@ -21,7 +21,7 @@ import {
   validateLlmEndpoint
 } from '../src/renderer/assistant.mjs';
 import { parseDueTimeIST, formatTimeIST } from '../src/renderer/services/time.mjs';
-import { detectLanguage, pickVoiceForLanguage } from '../src/renderer/services/tts.mjs';
+import { detectLanguage, pickVoiceForLanguage, listSelectableVoices } from '../src/renderer/services/tts.mjs';
 
 const require = createRequire(import.meta.url);
 const { createStore } = require('../src/main/store.js');
@@ -29,6 +29,11 @@ const { getCloudStatus, syncCloudReminders } = require('../src/main/cloudSync.js
 const { createCloudServer, runDueReminderSweep } = require('../cloud/server.js');
 const { createSpeechEngine } = require('../src/main/speechEngine.js');
 const { createLocalLlmManager } = require('../src/main/localLlm.js');
+const {
+  createPackDownloadManager,
+  resolveSpeechPackReady,
+  checkFreeDiskSpace
+} = require('../src/main/speechModels.js');
 const {
   getPlatformAdapter,
   openBrowserSearch,
@@ -160,9 +165,38 @@ test('TTS language detection and Hindi system voice selection with fallback', ()
   assert.equal(detectLanguage('Aaj mere kya tasks hain?'), 'hi');
   assert.equal(detectLanguage('Show my tasks'), 'en');
 
-  const withHindi = pickVoiceForLanguage([{ name: 'Lekha', lang: 'hi-IN' }, { name: 'Samantha', lang: 'en-US' }], 'hi');
+  const withHindi = pickVoiceForLanguage([
+    { name: 'Albert', lang: 'en-US' },
+    { name: 'Aman', lang: 'en-IN' },
+    { name: 'Lekha', lang: 'hi-IN' },
+    { name: 'Samantha', lang: 'en-US' },
+    { name: 'Tara', lang: 'en-IN' }
+  ], 'hi');
   assert.equal(withHindi.hindiVoiceAvailable, true);
   assert.equal(withHindi.voice.name, 'Lekha');
+
+  const pickedEn = pickVoiceForLanguage([
+    { name: 'Albert', lang: 'en-US' },
+    { name: 'Aman', lang: 'en-IN' },
+    { name: 'Samantha', lang: 'en-US' },
+    { name: 'Tara', lang: 'en-IN' }
+  ], 'en');
+  assert.equal(pickedEn.voice.name, 'Tara');
+
+  const selectable = listSelectableVoices({
+    synth: {
+      getVoices: () => [
+        { name: 'Albert', lang: 'en-US' },
+        { name: 'Aman', lang: 'en-IN' },
+        { name: 'Tara', lang: 'en-IN' },
+        { name: 'Lekha', lang: 'hi-IN' }
+      ]
+    },
+    offlinePiperReady: true
+  });
+  assert.equal(selectable.some((v) => v.value === 'Albert'), false);
+  assert.equal(selectable.some((v) => v.value === 'Tara'), true);
+  assert.equal(selectable.some((v) => v.value === 'piper-female'), true);
 
   const withoutHindi = pickVoiceForLanguage([{ name: 'Samantha', lang: 'en-US' }], 'hi');
   assert.equal(withoutHindi.hindiVoiceAvailable, false);
@@ -413,5 +447,61 @@ test('built-in localLlm manager reports missing state, streams download with can
 
   modelServer.closeAllConnections?.();
   await new Promise((r) => modelServer.close(r));
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('speechModels verifies real non-empty files, handles cancel/retry, and checks disk space', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskmate-packs-'));
+  fs.writeFileSync(path.join(tmpDir, 'silero_vad.onnx'), 'too-small');
+  assert.equal(resolveSpeechPackReady([tmpDir]).ready, false);
+
+  const mgr = createPackDownloadManager({ searchDirs: [tmpDir] });
+  assert.equal(mgr.getStatus('speech').state, 'missing');
+  assert.equal(mgr.getStatus('tts').state, 'missing');
+
+  const diskFail = checkFreeDiskSpace(tmpDir, 1024 ** 5);
+  assert.equal(diskFail.ok, false);
+  assert.match(diskFail.error, /Insufficient disk space/);
+
+  const bigChunk = Buffer.alloc(120 * 1024, 1);
+  let failOnce = true;
+  const packServer = http.createServer((req, res) => {
+    if (failOnce) {
+      failOnce = false;
+      res.writeHead(500);
+      res.end('err');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    res.end(bigChunk);
+  });
+  await new Promise((r) => packServer.listen(0, '127.0.0.1', r));
+  const port = packServer.address().port;
+
+  const customMgr = createPackDownloadManager({
+    searchDirs: [tmpDir],
+    extractTarFn: async (_archive, destDir) => {
+      const whisperDir = path.join(destDir, 'sherpa-onnx-whisper-base');
+      fs.mkdirSync(whisperDir, { recursive: true });
+      fs.writeFileSync(path.join(whisperDir, 'base-encoder.int8.onnx'), Buffer.alloc(1100 * 1024, 2));
+      fs.writeFileSync(path.join(whisperDir, 'base-decoder.int8.onnx'), Buffer.alloc(1100 * 1024, 3));
+      fs.writeFileSync(path.join(whisperDir, 'base-tokens.txt'), Buffer.alloc(2048, 65));
+    }
+  });
+
+  const testFiles = [
+    { url: `http://127.0.0.1:${port}/silero_vad.onnx`, dest: path.join(tmpDir, 'silero_vad.onnx'), extractDir: null },
+    { url: `http://127.0.0.1:${port}/whisper.tar.bz2`, dest: path.join(tmpDir, 'w.tar.bz2'), extractDir: path.join(tmpDir, 'whisper') }
+  ];
+
+  const errRes = await customMgr.startDownload('speech', testFiles);
+  assert.equal(errRes.state, 'error');
+
+  const okRes = await customMgr.startDownload('speech', testFiles);
+  assert.equal(okRes.state, 'ready');
+  assert.equal(customMgr.getStatus('speech').state, 'ready');
+
+  packServer.closeAllConnections?.();
+  await new Promise((r) => packServer.close(r));
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
