@@ -296,18 +296,21 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
         cmdVad.pop();
         if (seg?.samples && seg.samples.length >= 3200) {
           cmdActive = false;
-          const info = inspect();
-          const rec = getSttRecognizer(info.found.sttSpec, cmdLang);
-          const result = decodeWithRecognizer(rec, seg.samples);
-          cmdVad.reset();
-          cmdRemainder = new Float32Array(0);
-          cmdSamples = [];
-          return {
-            done: true,
-            text: String(result?.text || '').trim(),
-            detectedLang: result?.lang || cmdLang || 'auto',
-            modelName: info.sttModel
-          };
+          try {
+            const info = inspect();
+            const rec = getSttRecognizer(info.found.sttSpec, cmdLang);
+            const result = decodeWithRecognizer(rec, seg.samples);
+            return {
+              done: true,
+              text: String(result?.text || '').trim(),
+              detectedLang: result?.lang || cmdLang || 'auto',
+              modelName: info.sttModel
+            };
+          } finally {
+            cmdVad.reset();
+            cmdRemainder = new Float32Array(0);
+            cmdSamples = [];
+          }
         }
       }
 

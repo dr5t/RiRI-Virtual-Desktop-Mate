@@ -3,6 +3,10 @@ const { execFile } = require('node:child_process');
 
 const ALLOWED_BROWSERS = new Set(['brave', 'chrome', 'safari', 'edge', 'firefox', 'default']);
 const ALLOWED_SEARCH_HOSTS = new Set(['www.youtube.com', 'www.google.com']);
+const ALLOWED_SEARCH_PATHS = {
+  'www.youtube.com': '/results',
+  'www.google.com': '/search'
+};
 const ALLOWED_MEDIA_ACTIONS = new Set([
   'play_pause',
   'pause',
@@ -79,7 +83,7 @@ function findFirstExisting(candidates, existsFn = fs.existsSync) {
 
 function execFilePromise(command, args = [], options = {}) {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout: 8000, ...options }, (error, stdout, stderr) => {
+    execFile(command, args, { timeout: 8000, shell: false, ...options }, (error, stdout, stderr) => {
       if (error) {
         error.stdout = stdout;
         error.stderr = stderr;
@@ -91,8 +95,33 @@ function execFilePromise(command, args = [], options = {}) {
   });
 }
 
+function validateSafeSearchUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl || /[\x00-\x1f\x7f\\]/.test(rawUrl)) {
+    throw new Error('Blocked unsafe search URL.');
+  }
+  const parsed = new URL(rawUrl);
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.port !== '' ||
+    parsed.hash !== '' ||
+    !ALLOWED_SEARCH_HOSTS.has(parsed.hostname) ||
+    parsed.pathname !== ALLOWED_SEARCH_PATHS[parsed.hostname]
+  ) {
+    throw new Error('Blocked unsafe search URL.');
+  }
+  return parsed.toString();
+}
+
 function buildSearchUrl({ site, query }) {
-  const cleanQuery = typeof query === 'string' ? query.trim() : '';
+  if (typeof query !== 'string') {
+    throw new Error('Search query must be a string.');
+  }
+  if (/[\x00-\x1f\x7f]/.test(query)) {
+    throw new Error('Search query contains forbidden control characters.');
+  }
+  const cleanQuery = query.trim();
   if (!cleanQuery || cleanQuery.length > 300) {
     throw new Error('Search query must be between 1 and 300 characters.');
   }
@@ -104,20 +133,20 @@ function buildSearchUrl({ site, query }) {
     site === 'youtube'
       ? `https://www.youtube.com/results?search_query=${encoded}`
       : `https://www.google.com/search?q=${encoded}`;
-  const parsed = new URL(rawUrl);
-  if (parsed.protocol !== 'https:' || !ALLOWED_SEARCH_HOSTS.has(parsed.hostname)) {
-    throw new Error('Blocked unsafe search URL.');
-  }
-  return parsed.toString();
+  return validateSafeSearchUrl(rawUrl);
 }
 
 function normalizeAppId(rawName) {
-  const clean = String(rawName || '')
+  if (typeof rawName !== 'string' || /[\x00-\x1f\x7f/\\]/.test(rawName)) {
+    return null;
+  }
+  const clean = rawName
     .trim()
     .toLowerCase()
     .replace(/^(?:the\s+|app\s+)/i, '')
     .replace(/\s+app$/i, '');
-  return APP_ALIASES[clean] || null;
+  if (!clean || clean.startsWith('-')) return null;
+  return Object.hasOwn(APP_ALIASES, clean) ? APP_ALIASES[clean] : null;
 }
 
 module.exports = {
@@ -128,6 +157,7 @@ module.exports = {
   BROWSER_LABELS,
   findFirstExisting,
   execFilePromise,
+  validateSafeSearchUrl,
   buildSearchUrl,
   normalizeAppId
 };

@@ -1,124 +1,212 @@
-# DeskMate
+<div align="center">
 
-DeskMate is a local-first Electron desktop virtual assistant with an uncluttered editorial radio-desk interface. It runs a real offline `"Hey RiRI"` wake-word detector and offline multilingual Whisper speech-to-text (Hindi, Hinglish, English) via `sherpa-onnx-node`, speaks replies using OS voices (`Lekha hi-IN` when available), stores times in `Asia/Kolkata` (IST), supports `Start with computer` into the system tray/menu bar, and includes an optional server-side SQLite + email/official-WhatsApp cloud reminder scheduler for reminders while your computer is off.
+![DeskMate — Editorial Voice Desk](assets/deskmate-logo.svg)
 
-## ![Console](assets/icons/console.svg) Features
+</div>
 
-- **Focused Radio-Desk UI**: Keeps the main `Desk` screen uncluttered—showing wake/listening status, one command bar with speech language selector, four quick actions, and today's real pending tasks—while placing `Notes`, `Log`, and `Setup` in their dedicated sections. Respects `prefers-reduced-motion` with restrained open, mic-ring, equalizer, and soft due-highlight animations.
-- **System Tray & Start with Computer**: Optional `Start with computer` launches DeskMate quietly into the tray/menu bar (`--launched-at-login` / `openAsHidden`) with no DeskMate account login. Closing the window hides it to the tray until explicit quit.
-- **Real Local Wake-Word Detector ("Hey RiRI")**:
-  - Separate component (`src/main/speechEngine.js` + `src/renderer/services/wakeWord.mjs`) using **Silero VAD** (`silero_vad.onnx`) + **Whisper Small int8 (`language: 'en'`)** (falling back to Whisper Base int8) on in-memory 16 kHz PCM frames.
-  - Chosen over `sherpa-onnx` `KeywordSpotter` (`gigaspeech-3.3M`), which returned zero matches for out-of-vocabulary `"Hey RiRI"` across thresholds `0.02..0.25`. Measured wake benchmarks: ~`0.55%` idle CPU over 3s silence, `760–866 ms` post-pause wake latency, and `0/4` false activations on `"Hey Siri"`, `"Hey Riya"`, and `"Hey really"`.
-  - Runs locally only while DeskMate is running and the computer is awake (`powerMonitor` suspend/resume aware), with Mute and Pause controls.
-  - On `"Hey RiRI"`, brings the window forward, plays a subtle chime, says `"Hmm, what’s on today?"`, captures one command until a natural pause, and replies in voice and text.
-  - Never saves or uploads raw microphone recordings. Falls back cleanly to push-to-talk and typed commands when mic access or models are missing.
-- **Real Offline Multilingual STT & Hindi TTS**:
-  - Separate STT pipeline (`src/renderer/services/stt.mjs` + `speechEngine.js`) using **Silero VAD** + **Whisper Small int8** (or Whisper Base int8 fallback) supporting `Auto (HI/EN)`, `hi-IN`, `en-IN`, and `en-US` offline.
-  - Text-to-speech (`src/renderer/services/tts.mjs`) picks an installed Hindi system voice (`hi-IN`) for Hindi/Hinglish replies and falls back to the default voice if none is installed.
-- **Hindi, Hinglish & English Commands**: Tasks, IST reminders (`shaam 6 baje`), local notes, task completion, Brave/Chrome/YouTube searches, date/time, installed app launching, and OS media controls (`"play music"` opens YouTube results without claiming playback started).
-- **Reminders & Cloud Fallback (PC Off)**:
-  - In-session reminders trigger a desktop notification, softly highlight the pending task, and speak the reminder.
-  - Optional cloud backend (`cloud/server.js`) persists tasks in SQLite (`node:sqlite`, with JSON fallback), syncs only tasks marked `Cloud`, prevents duplicate sends via `deliveryKey` + `sentAt`, syncs task completion across devices, formats times in `Asia/Kolkata`, and supports **Email first** plus **optional official WhatsApp Cloud API**. Displays `Unavailable` when unconfigured.
+DeskMate is a local-first cross-platform Electron desktop assistant with an uncluttered off-white, charcoal, tomato-red, and acid-green editorial radio-desk interface. It helps students and desktop users manage today's tasks, notes, reminders (`Asia/Kolkata`), app launches, YouTube/web searches, and basic media controls through typed input or local voice processing without sending raw microphone audio off the device.
 
-## ![Stack](assets/icons/stack.svg) Requirements & Tech Stack
+---
 
-- **Runtime**: Node.js v22+ (v26 tested; built-in `node:sqlite` used by `cloud/server.js`), npm, Electron (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`)
-- **Offline Speech**: `sherpa-onnx-node` (prebuilt native N-API binaries for `darwin-arm64`, `darwin-x64`, `win32-x64`, `win32-arm64`, `win32-ia32`, `linux-x64`, `linux-arm64`) + Silero VAD + Whisper ONNX models
-- **OS Adapters**: `src/main/adapters/darwin.js` (macOS), `win32.js` (Windows), `linux.js` (Linux)
-- **Permissions**: Microphone permission (prompted when enabling wake listening or Push to Talk) and desktop notifications
+## ![Introduction](assets/icons/console.svg) Introduction
 
-## ![Browser](assets/icons/browser.svg) Installation & Model Setup
+DeskMate targets users who want a quiet desktop desk utility rather than a cloud chatbot dashboard. It separates the renderer UI (`src/renderer/`), an isolated `contextBridge` preload boundary (`src/main/preload.js`), OS-specific main-process adapters (`src/main/adapters/`), local speech inference (`src/main/speechEngine.js`), and an optional self-hosted cloud reminder scheduler (`cloud/server.js`).
 
-1. Install Node dependencies:
+---
+
+## ![Features](assets/icons/tasks.svg) Features
+
+### Implemented in Source
+
+- **Focused Radio-Desk Interface**: Keeps the `Desk` view centered on wake/listening status, one command bar with language selection (`auto`, `en-IN`, `hi-IN`, `en-US`), quick action chips, and today's pending tasks, with `Notes`, `Log`, and `Setup` in dedicated views and `prefers-reduced-motion` support (`src/renderer/styles.css`).
+- **System Tray and Startup Control**: Optional `Start with computer` launches hidden into the system tray / menu bar (`--launched-at-login` / `openAsHidden`), with pause/mute controls and sleep/resume awareness via `powerMonitor` (`src/main/main.js`).
+- **Local Wake Detection ("Hey RiRI")**: Uses **Silero VAD** plus **Whisper Small int8 / Whisper Base int8 (`en`)** transcript phrase matching (`WAKE_REGEX`) on in-memory 16 kHz PCM audio (`src/main/speechEngine.js`). It runs only while DeskMate is running and awake.
+- **Offline Multilingual Command STT & OS TTS**: Captures spoken commands using **Silero VAD** and **Whisper Small int8 / Base int8** across English, Hinglish, and Hindi, then speaks responses via Web Speech / OS voices (preferring `hi-IN` voices such as `Lekha` when available, with fallback).
+- **Validated Command Router**: Supports typed and voice commands for tasks, IST reminders, local notes, task completion, app launching, media controls, time/date (`Asia/Kolkata`), and browser searches in Chrome/Brave/Safari/Edge/Firefox/default browser. `"Play music"` opens YouTube search results and never claims media playback started unless an OS player adapter confirms state.
+- **Local Persistence**: Stores notes, tasks, settings, and command history in atomic local JSON files (`src/main/store.js`, `0600` temp-file permissions on POSIX).
+
+### Optional, Experimental, or Unverified
+
+- **Optional Local LLM Helper (`llmEnabled`)**: Can query a user-configured Ollama-compatible HTTP endpoint (`localhost`/`127.0.0.1` or non-private HTTPS) for intent fallback (`src/renderer/services/llm.mjs`), always constrained by `validateIntent` (`src/renderer/services/router.mjs`).
+- **Optional Cloud Reminder Scheduler (`cloud/server.js`)**: Separate Node.js HTTP + `node:sqlite` (with JSON fallback) service for opt-in (`cloudSync: true`) reminders when your PC is off, via Resend email or official Meta WhatsApp Cloud API templates. Unconfigured by default (`Unavailable` in the UI).
+- **Physical Hardware Microphone & External Cloud Delivery**: Still require interactive desktop mic permission and an external deployed host with real provider credentials to verify end-to-end.
+
+---
+
+## ![Architecture](assets/icons/architecture.svg) Architecture & Trust Boundaries
+
+### 1. Desktop Command & Speech Path
+
+```mermaid
+flowchart LR
+  User["Mic PCM / Typed Command"] --> Renderer["Sandboxed Renderer (index.html, app.mjs, router.mjs)"]
+  Renderer -->|"Validated IPC via window.deskmateAPI"| Preload["Preload Bridge (preload.js)"]
+  Preload -->|"Sender + Type Checks"| Main["Electron Main Process (main.js)"]
+  Main --> Speech["Speech Engine (speechEngine.js: Silero VAD + Whisper)"]
+  Main --> Store["Local Store (store.js JSON)"]
+  Main --> Adapters["OS Adapters (darwin.js / win32.js / linux.js)"]
+```
+
+- **Renderer → Preload → Main boundary**: `nodeIntegration` is `false`, `contextIsolation` is `true`, and `sandbox` is `true`. The renderer can only call fixed methods on `window.deskmateAPI`; raw `ipcRenderer` and Node APIs are never exposed. Main verifies `event.senderFrame === event.sender.mainFrame` and exact renderer URL equality (`isTrustedSender`), rejects navigation/popups/webviews, bounds PCM payloads to `<= 32768` samples per IPC message, and restricts OS/browser execution to static allowlists and HTTPS search URLs (`/results`, `/search`) with `shell: false`.
+
+### 2. Optional Off-PC Cloud Reminder Path
+
+```mermaid
+flowchart LR
+  Desktop["DeskMate Desktop (cloudSync.js)"] -->|"HTTPS + Per-User Bearer Token (Opt-in Tasks + Recipient)"| CloudAPI["Cloud API (cloud/server.js)"]
+  CloudAPI --> SQLite["SQLite DB (owner_id Scoped Tasks & Recipients)"]
+  Scheduler["Always-On Cron / Scheduler + DESKMATE_SWEEP_SECRET"] -->|"POST /api/sweep"| CloudAPI
+  CloudAPI -->|"SSRF-Checked HTTPS Providers"| EmailWA["Resend Email API / Official WhatsApp Cloud API"]
+```
+
+- **Desktop → Cloud API boundary**: Only tasks explicitly marked `cloudSync: true` plus recipient metadata (`email`, `whatsapp`, `whatsappOptIn`) leave the desktop when `cloudEnabled` is on and `isValidCloudEndpoint` accepts the URL.
+- **Client vs. Sweep privilege boundary**: Client bearer tokens (`DESKMATE_USER_TOKENS` / `DESKMATE_CLOUD_SECRET`) isolate tasks and recipient settings per `owner_id` and receive `403` on `/api/sweep`. Only the server-side `DESKMATE_SWEEP_SECRET` can invoke `/api/sweep`. Provider API keys (`RESEND_API_KEY`, `WHATSAPP_TOKEN`) stay strictly on the server.
+
+---
+
+## ![Tech Stack](assets/icons/stack.svg) Tech Stack
+
+| Component | Technology | Confirmed Purpose |
+| --- | --- | --- |
+| Desktop Shell | Electron (`^35.1.5`) | Main process, menu bar tray, `powerMonitor`, sandboxed BrowserWindow |
+| Native Offline Speech | `sherpa-onnx-node` (`^2.0.3`) + Silero VAD + Whisper ONNX (`base` / `small` int8) | Local 16 kHz VAD segmentation, `"Hey RiRI"` wake check, Hindi/Hinglish/English STT |
+| Frontend UI | Vanilla HTML / CSS / ES Modules | Editorial desk UI, audio worklet/script streaming, rule-based command parser, Web Speech TTS |
+| OS Integration | `node:child_process` (`execFile`, `shell: false`) | Allowlisted macOS (`darwin.js`), Windows (`win32.js`), Linux (`linux.js`) app/browser/media adapters |
+| Cloud Persistence | Node.js `http` + built-in `node:sqlite` (JSON fallback) | Always-on multi-tenant task sync and duplicate-safe reminder sweep |
+| Packaging & Tests | `electron-builder` (`^26.0.12`), `node --test` | Unpacked desktop builds in `dist/` and automated unit/security regression tests |
+
+---
+
+## ![Quick Start](assets/icons/browser.svg) Requirements and Quick Start
+
+- **Node.js**: v22+ with built-in `node:sqlite` (verified locally on Node v26.13.1).
+- **OS Permissions**: Microphone access when using voice modes, plus desktop notification permission.
 
 ```bash
 npm install
-```
-
-2. Download local offline speech models into `models/` (~800 MB total for `silero_vad.onnx`, `sherpa-onnx-whisper-base` for wake detection, and `sherpa-onnx-whisper-small` for multilingual Hindi/Hinglish/English STT):
-
-```bash
 npm run setup:models
-```
-
-On npm 11+, if Electron postinstall scripts were skipped, approve Electron install scripts (`npm install-scripts approve electron`) or extract the cached Electron zip into `node_modules/electron/dist` and create `node_modules/electron/path.txt`.
-
-## ![Mic](assets/icons/mic.svg) Run, Test & Package
-
-Start the desktop app:
-
-```bash
 npm start
 ```
 
-Run focused tests (live `speechEngine` wake + Hindi/English audio, parser, IST time, TTS voice fallback, OS adapters, SQLite closed-app cloud sweep, reduced-motion CSS):
+Verified `package.json` scripts:
 
-```bash
-npm test
-```
-
-Build unpacked OS targets separately in `dist/`:
-
-```bash
-npm run package:mac
-npm run package:win
-npm run package:linux
-```
-
-## ![Notes](assets/icons/notes.svg) Supported Commands
-
-| Language / Type | Example Command |
+| Command | Purpose |
 | --- | --- |
-| Wake Phrase | `Hey RiRI` (local Silero VAD + Whisper Base EN wake gate) |
-| Tasks (Hinglish/Hindi) | `Aaj mere kya tasks hain?`, `आज मेरे क्या काम हैं`, `Mera pending kaam bata.` |
-| Reminders (IST) | `RiRI, DBMS revision shaam 6 baje yaad dila dena.` |
-| Task Completion | `Complete DBMS revision`, `DBMS revision complete karo` |
-| YouTube in Brave | `Brave kholo aur YouTube par lo-fi music search karo.` |
-| Web Search in Chrome | `Chrome mein HTML form tutorials search karo.` |
-| Local Notes | `Normalization par note save karo.`, `Save a note about normalization` |
-| Music Results | `Play music` (opens YouTube results; never claims playback started) |
-| Apps & Media | `Open Calculator`, `Terminal kholo`, `Pause music`, `Next track` |
-| Date & Time (IST) | `What time is it?`, `Aaj ki date kya hai?` |
+| `npm install` | Installs Node dependencies and Electron runtime |
+| `npm run setup:models` | Downloads `silero_vad.onnx` (~632 KB), `sherpa-onnx-whisper-base` (~442 MB extracted), and `sherpa-onnx-whisper-small` (~1.3 GB extracted) into `models/` (~1.7 GB total) |
+| `npm start` / `npm run dev` | Starts DeskMate desktop app via Electron |
+| `npm run cloud` | Starts the optional `cloud/server.js` HTTP + SQLite reminder server |
+| `npm test` | Runs `node --test tests/*.test.mjs` (`deskmate.test.mjs` + `security.test.mjs`) |
+| `npm run package:mac` | Builds unpacked macOS bundle in `dist/` (`electron-builder --mac dir`) |
+| `npm run package:win` | Builds unpacked Windows x64 bundle in `dist/` (`electron-builder --win dir --x64`) |
+| `npm run package:linux` | Builds unpacked Linux x64 bundle in `dist/` (`electron-builder --linux dir --x64`) |
 
-## ![Safety](assets/icons/safety.svg) Cloud Reminder Backend Setup (Email & Official WhatsApp)
+On npm 11+, if Electron postinstall scripts were skipped, approve scripts (`npm install-scripts approve electron`) or extract Electron into `node_modules/electron/dist` with `node_modules/electron/path.txt`.
 
-Local tasks, notes, and in-session reminders require **no sign-in and no API keys**. For reminders when your computer is off:
+---
 
-1. Host `cloud/server.js` (for example on a VPS, Fly.io, Render persistent disk, or Railway) with `npm run cloud` and these server-side environment variables:
-   - `DESKMATE_CLOUD_SECRET` — **required** shared bearer token protecting `/api/tasks`, `/api/tasks/sync`, `/api/tasks/:id/complete`, and `/api/sweep` (`503` if unset, `401` on invalid token)
-   - `CLOUD_DB_PATH` — path to persistent SQLite database (defaults to `cloud/cloud-db.sqlite`)
-   - `RESEND_API_KEY` and `EMAIL_FROM` — required for **Email** delivery via Resend (free tier available; API key stays server-side)
-   - `EMAIL_API_URL` — optional override (defaults to `https://api.resend.com/emails`)
-   - **Optional Official WhatsApp Cloud API** (never personal WhatsApp Web): requires Meta Business verification, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, approved utility template (`WHATSAPP_TEMPLATE_NAME`, default `deskmate_reminder_ist`), explicit user opt-in in DeskMate `Setup`, and Meta template charges where applicable.
-2. In DeskMate **Setup -> Cloud Reminders**, enable **Enable Cloud Sync**, enter the HTTPS scheduler URL, bearer token, email, and optional WhatsApp opt-in.
-3. Check **Cloud** on individual tasks you want delivered while your computer is off.
+## ![Example Commands](assets/icons/notes.svg) Example Commands
 
-## ![Folder](assets/icons/folder.svg) Project Structure
+Verified against `src/renderer/services/router.mjs` and `tests/deskmate.test.mjs`:
+
+| Intent | Verified English / Hindi / Hinglish Examples |
+| --- | --- |
+| Wake Phrase | `Hey RiRI` (Silero VAD + Whisper English phrase match) |
+| List Today / Pending Tasks | `Show my tasks`, `Aaj mere kya tasks hain?`, `आज मेरे क्या काम है`, `Mera pending kaam bata.` |
+| Set Reminder (`Asia/Kolkata`) | `Remind me to revise DBMS at 6:30 PM`, `RiRI, DBMS revision shaam 6 baje yaad dila dena.` |
+| Complete Task | `Complete DBMS revision`, `DBMS revision complete karo` |
+| Save Note | `Save a note about normalization`, `Normalization par note save karo.` |
+| YouTube Search in Browser | `Search YouTube in Brave for lo-fi music`, `Brave kholo aur YouTube par lo-fi music search karo.` |
+| Web Search in Browser | `Chrome mein HTML form tutorials search karo.` |
+| Music Request | `Play music` (opens YouTube search results; never claims playback started) |
+| Apps & Media Controls | `Open Calculator`, `Pause music`, `Next track`, `Mute`, `Volume up` |
+| Time & Date (IST) | `What time is it?`, `Aaj ki date kya hai?` |
+
+---
+
+## ![Privacy and Security](assets/icons/safety.svg) Privacy and Security
+
+Source-confirmed controls currently implemented:
+
+- **Microphone & Speech Pipeline**: 16 kHz PCM frames remain in memory inside `Float32Array` buffers cleared on stop/finish; DeskMate never writes raw audio files to disk and never uploads microphone audio. Wake detection uses Silero VAD + Whisper `en` regex matching rather than a custom-trained wake model, and command STT uses stock multilingual Whisper ONNX rather than custom Hindi/Hinglish training.
+- **Electron Renderer & IPC Isolation**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `webviewTag: false`, popup denial (`setWindowOpenHandler`), navigation/redirect blocking, strict CSP (`object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'self'`), main-frame exact-URL sender verification (`isTrustedSender`), and redacted IPC error messages.
+- **Safe Command & URL Execution**: Typed, voice, and optional LLM outputs pass strict schema validation (`validateIntent`) before execution. Browser searches enforce HTTPS allowlisted hosts/paths (`www.youtube.com/results`, `www.google.com/search`) without userinfo, ports, fragments, or control characters. App/media execution uses static per-OS allowlists and `execFile(..., { shell: false })`.
+- **Cloud API Isolation & Hardening**: Multi-tenant `owner_id` scoping (`403` on cross-owner sync/complete/delete), constant-time token matching (`timingSafeEqual` over SHA-256 digests), dedicated `DESKMATE_SWEEP_SECRET`, strict JSON allowlists blocking prototype/mass-assignment keys and CRLF headers, 64 KB body cap (`413`), sliding-window rate limiting (`429`), SSRF checks (`validateProviderUrl`) on upstream email/WhatsApp URLs, and atomic delivery claiming.
+
+Automated unit and security regression suites (`tests/deskmate.test.mjs`, `tests/security.test.mjs`) run locally, but DeskMate has **not** undergone an independent third-party security audit or penetration test and should not be labeled production-hardened.
+
+---
+
+## ![Cloud Setup](assets/icons/cloud.svg) Reminders and Cloud Setup
+
+- **Local Mode**: Works with no server or API keys while DeskMate is running (`cloudStatus: unavailable`), delivering in-app notifications, soft task highlights, and optional spoken alerts.
+- **PC-Off Cloud Mode**: Deploy `cloud/server.js` (`npm run cloud`) on an always-running Node host with persistent storage and invoke `POST /api/sweep` on a schedule (e.g., cron every minute) while DeskMate is closed.
+
+### Server Environment Variables (Placeholders Only)
+
+```bash
+PORT=8787
+DESKMATE_CLOUD_DB=/var/data/deskmate.sqlite
+DESKMATE_USER_TOKENS={"student1":"replace-with-user-bearer-token"}
+DESKMATE_SWEEP_SECRET=replace-with-dedicated-sweep-secret
+RESEND_API_KEY=replace-with-resend-api-key
+EMAIL_FROM="DeskMate <reminders@your-domain.example>"
+```
+
+- Single-user fallback token: `DESKMATE_CLOUD_SECRET` (maps only to `owner_id = 'default'` and cannot call `/api/sweep`). Optional upstream override: `EMAIL_API_URL` (HTTPS public URLs only).
+- **Optional Official WhatsApp Cloud API** (never personal WhatsApp Web automation): configure `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_TEMPLATE_NAME` (default `deskmate_reminder`), `WHATSAPP_TEMPLATE_LANG` (default `en`), optional `WHATSAPP_GRAPH_URL` (default `https://graph.facebook.com`), plus explicit user opt-in (`whatsappOptIn`) in DeskMate `Setup` and `Cloud` toggled per task.
+- A reminder will **not** reach your inbox when the PC is off unless this server is deployed externally and reachable over HTTPS with live provider credentials; local HTTP sink tests do not verify external inbox delivery.
+
+---
+
+## ![Platform Support](assets/icons/mic.svg) Platform Support & Verification Scope
+
+| Platform / Scope | Build Status | Runtime Verification Status |
+| --- | --- | --- |
+| macOS ARM64 (`darwin-arm64`) | Built (`dist/mac-arm64/DeskMate.app`) | **Partially Verified Live**: headless launch, tray `--launched-at-login`, Hindi TTS voice detection, synthesized speech tests, and local SQLite sweep tested. **Unverified**: physical microphone wake/command capture (TCC returned `NotAllowedError` / `denied` in headless session). |
+| Windows x64 / arm64 | Unpacked builds in `dist/` | **Build Only — Untested Live**: OS adapters implemented (`src/main/adapters/win32.js`), live runtime not executed on Windows. |
+| Linux x64 / arm64 | Unpacked builds in `dist/` | **Build Only — Untested Live**: OS adapters implemented (`src/main/adapters/linux.js`), live runtime not executed on Linux. |
+| Synthetic Speech Benchmarks | `tests/deskmate.test.mjs` | **Limited Samples Only**: verified against macOS `say` voices (`Aman`, `Tara`, `Samantha`, `Rishi`, `Lekha`) — not a broad real-microphone accuracy guarantee. |
+
+---
+
+## ![Testing and Troubleshooting](assets/icons/limits.svg) Testing, Packaging, Troubleshooting, and License
+
+- **Tests**: Run `npm test` to execute both `tests/deskmate.test.mjs` and `tests/security.test.mjs`. Local synthetic speech tests require macOS `say` / `afconvert` and downloaded models in `models/`.
+- **Packaging**: Run `npm run package:mac`, `npm run package:win`, or `npm run package:linux` to generate unpacked targets under `dist/`.
+- **Troubleshooting**:
+  - *Models missing / STT disabled*: Run `npm run setup:models` (~1.7 GB extracted in `models/`).
+  - *Microphone denied on macOS*: Grant Microphone access to DeskMate / terminal host in System Settings -> Privacy & Security -> Microphone; typed commands stay usable at all times.
+  - *Electron binary missing on npm 11+*: Approve Electron postinstall scripts or extract the Electron distribution into `node_modules/electron/dist` with `path.txt`.
+
+### ![License](assets/icons/license.svg) License
+
+DeskMate source code is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Shaurya Tiwari`). DeskMate's MIT license applies only to repository source files created for DeskMate; third-party npm packages (`electron`, `sherpa-onnx-node`, `electron-builder`) and downloaded Silero VAD / Whisper ONNX model weights remain subject to their respective upstream licenses.
+
+---
+
+## ![Project Structure](assets/icons/folder.svg) Repository Layout
 
 ```text
 Virtual Desktop Mate/
-├── assets/icons/ & assets/tray/   Custom SVG doc icons and tray PNG icons
-├── cloud/server.js                Persistent SQLite sync API and reminder scheduler
-├── scripts/setup-models.js        Downloads Silero VAD + Whisper Base & Small models
+├── assets/
+│   ├── deskmate-logo.svg         Original radio-desk wordmark SVG
+│   ├── icons/                    Custom SVG section icons
+│   └── tray/                     Menu bar / tray PNG icons
+├── cloud/server.js               Authenticated multi-tenant SQLite reminder server
+├── scripts/setup-models.js       Downloads Silero VAD + Whisper Base & Small ONNX models
 ├── src/main/
-│   ├── adapters/                  macOS, Windows, Linux browser/app/media adapters
-│   ├── cloudSync.js               Desktop opt-in cloud sync client
-│   ├── main.js                    Window, Tray, Start with computer, powerMonitor, IPC
-│   ├── preload.js                 Validated contextBridge API
-│   ├── speechEngine.js            Offline VAD + Hey RiRI wake gate + Whisper STT
-│   └── store.js                   Local JSON persistence (Asia/Kolkata ready)
+│   ├── adapters/                 Allowlisted macOS, Windows, Linux OS adapters + URL validator
+│   ├── cloudSync.js              Desktop opt-in cloud sync client
+│   ├── main.js                   Electron main, tray, CSP/navigation guards, IPC handlers
+│   ├── preload.js                Restricted window.deskmateAPI contextBridge
+│   ├── speechEngine.js           In-memory Silero VAD + Whisper wake matcher & STT
+│   └── store.js                  Atomic local JSON state persistence
 ├── src/renderer/
-│   ├── services/                  micStream, time, wakeWord, audioCue, stt, tts, llm, router
-│   ├── assistant.mjs              Assistant facade
-│   ├── index.html, styles.css, app.mjs
-└── tests/deskmate.test.mjs        Focused test suite
+│   ├── services/                 micStream, wakeWord, stt, tts, router, time, llm, audioCue
+│   └── index.html, styles.css, app.mjs, assistant.mjs
+├── tests/
+│   ├── deskmate.test.mjs         Unit, parser, adapter, speech, and cloud tests
+│   └── security.test.mjs         Adversarial URL, IPC/injection, multi-tenant cloud, SSRF tests
+└── LICENSE
 ```
-
-## ![Limits](assets/icons/limits.svg) Limitations & Supported OSes
-
-- **Wake-Word Model Scope**: `"Hey RiRI"` detection uses Silero VAD + Whisper Small int8 (`language: 'en'`), not `sherpa-onnx` `KeywordSpotter` (`gigaspeech-3.3M` failed to match `"Hey RiRI"`) and not a Hindi-trained wake model. No Hindi wake-word training is claimed.
-- **Live Microphone Capture**: In this headless macOS test session, macOS TCC returned `status: denied` (`NotAllowedError`) for `Electron.app`; real interactive macOS microphone permission grant and live spoken voice capture from physical hardware remain to be confirmed in an interactive user desktop session. Offline wake and Hinglish/Hindi STT were verified using synthesized 16 kHz WAV audio (`macOS say` voices `Aman`, `Tara`, `Rishi`, `Lekha`, `Samantha`) fed through `speechEngine.js`.
-- **OS Verification Scope**:
-  - **macOS (`darwin-arm64`)**: Live Electron launch, `--launched-at-login` tray startup, `NotAllowedError` permission fallback, offline wake + Hindi/English audio transcription, `Lekha (hi-IN)` Hindi TTS detection, and closed-app local SQLite cloud sweep were verified.
-  - **Windows x64 & Linux x64**: Unpacked builds (`dist/win-unpacked/DeskMate.exe` and `dist/linux-unpacked/deskmate`) succeeded and `sherpa-onnx-node` ships prebuilt x64 binaries, while **live runtime execution on Windows x64 and Linux x64 is untested** (no Windows/Linux/Docker host here).
-- **PC-Off Hosted Delivery**: Closed-app sweep and duplicate-send prevention were verified locally with Electron quit against a local HTTP test email sink. **Hosted PC-off delivery to a real external inbox is unverified** until `cloud/server.js` is deployed with a real `RESEND_API_KEY` (and optional Meta WhatsApp credentials).

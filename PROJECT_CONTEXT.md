@@ -1,21 +1,22 @@
 # DeskMate — Project Context
 
 ## Overview
-DeskMate is a local-first Electron desktop virtual assistant with an uncluttered editorial radio-desk UI, offline `"Hey RiRI"` wake detection + offline Hindi/Hinglish/English Whisper STT (`sherpa-onnx-node`), `Asia/Kolkata` timezone handling, `Start with computer` into tray/menu bar, OS adapters (`darwin`, `win32`, `linux`), and an optional SQLite cloud reminder scheduler.
+DeskMate is a local-first cross-platform Electron desktop virtual assistant with an off-white/charcoal/tomato-red/acid-green radio-desk UI, in-memory offline `"Hey RiRI"` wake matching and Hindi/Hinglish/English Whisper STT (`sherpa-onnx-node`), `Asia/Kolkata` timezone handling, `Start with computer` tray mode, allowlisted OS adapters (`darwin`, `win32`, `linux`), and an optional multi-tenant SQLite cloud reminder scheduler.
 
-## Stable Decisions
-- Main `Desk` screen keeps wake/listening status, one command bar with language selector, 4 quick chips, and today's real pending tasks; `Notes`, `Log`, and `Setup` stay in dedicated tabs.
-- Wake detection (`wakeWord.mjs` -> `speechEngine.js` Silero VAD + Whisper Small int8 EN, fallback Base int8 EN) was chosen over `sherpa-onnx` `KeywordSpotter` (`gigaspeech-3.3M`), which failed to match out-of-vocabulary `"Hey RiRI"` across `0.02..0.25` thresholds. Measured wake metrics: `0.55%` idle CPU over 3s silence, `760–866 ms` post-speech wake latency, `0/4` false activations (`"Hey Siri"`, `"Hey Riya"`, `"Hey really"`). Multilingual command STT (`stt.mjs`) remains separate (`whisper-small-int8`). Mic PCM flows in memory only; raw audio is never saved or uploaded.
-- `Start with computer` launches DeskMate quietly into the tray/menu bar (`--launched-at-login` / `openAsHidden`); `powerMonitor` suspends wake listening during sleep.
-- Cloud delivery (`cloud/server.js` using `node:sqlite` + `src/main/cloudSync.js`) requires `DESKMATE_CLOUD_SECRET` (`503` if unset, `401` on invalid Bearer token via `timingSafeEqual`) on `/api/tasks`, `/api/tasks/sync`, `/api/tasks/:id/complete`, and `/api/sweep`, uses `BEGIN IMMEDIATE` claiming + `sentAt` to prevent duplicates, syncs completions across devices, and keeps Resend/WhatsApp keys server-side.
+## Stable Decisions & Security Model
+- **UI & Scope**: Keep main `Desk` focused on wake/listening status, one command bar with language selector, quick chips, and pending tasks; `Notes`, `Log`, and `Setup` stay in separate tabs with `prefers-reduced-motion` honored. Do not expand UI or add unrequested panels.
+- **Speech Pipeline**: Wake detector (`speechEngine.js` + `wakeWord.mjs`) uses Silero VAD + Whisper Small/Base int8 (`en`) regex phrase matching; multilingual STT (`stt.mjs`) uses Whisper Small/Base int8. Raw audio stays strictly in-memory (`Float32Array`, IPC chunks capped `<= 32768`) and is cleared on stop/finish without disk writes or external uploads.
+- **IPC & OS Isolation**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `webviewTag: false`, popup denial, strict CSP (`object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'self'`), main-frame exact-URL sender check (`isTrustedSender`), redacted IPC error messages, strict allowlists (`shared.js` `validateSafeSearchUrl`, `normalizeAppId`), and `execFile(..., { shell: false })`.
+- **Cloud API (`cloud/server.js`)**: Multi-tenant `owner_id` task/recipient scoping, `DESKMATE_USER_TOKENS` / `DESKMATE_CLOUD_SECRET` client tokens (`timingSafeEqual`), dedicated `DESKMATE_SWEEP_SECRET` for `POST /api/sweep` (`403` for client tokens), atomic claim + `sent_at` + `delivery_key` deduplication, strict schema/prototype-key/CRLF/size (`65536` bytes) validation, rate limiting (`429`), and SSRF validation (`validateProviderUrl`) on Resend/WhatsApp endpoints.
+- **Documentation & License**: Root `LICENSE` is MIT (`Copyright (c) 2026 Shaurya Tiwari`, matching `package.json` `author` and `license`), clarifying third-party packages/models keep their upstream licenses. README uses `assets/deskmate-logo.svg`, local SVGs in `assets/icons/`, zero emojis, no fabricated screenshots or third-party brand SVGs, and valid Mermaid flowcharts.
 
 ## Run Commands
-- Download offline speech models (~800 MB): `npm run setup:models`
+- Download models (~1.7 GB extracted in `models/`): `npm run setup:models`
 - Start desktop app: `npm start`
-- Run focused tests: `npm test`
-- Run optional cloud scheduler locally: `npm run cloud`
-- Build unpacked OS targets: `npm run package:mac`, `npm run package:win` (x64), `npm run package:linux` (x64)
+- Run unit + security tests: `npm test`
+- Run cloud scheduler: `npm run cloud`
+- Build unpacked OS bundles: `npm run package:mac`, `npm run package:win`, `npm run package:linux`
 
-## Verification & Limitations
-- Verified: `7/7` tests in `tests/deskmate.test.mjs` (synthesized Indian/US audio wake & Hinglish/Hindi STT -> `parseCommand`, `/api/sweep` & sync auth, SQLite deduplication, OS adapters, reduced-motion), `mac-arm64`, `win-unpacked` (x64), and `linux-unpacked` (x64) `electron-builder` builds, `--launched-at-login` tray startup on macOS, and closed-app local SQLite email sweep against a local test HTTP sink.
-- Unverified / Needs Setup: Physical macOS microphone capture reported `NotAllowedError` (`status: denied`) in this headless session and needs interactive OS Microphone permission grant; live Windows x64 and Linux x64 execution is untested; hosted PC-off email/WhatsApp delivery to a real external inbox is unverified (no external host or `RESEND_API_KEY` configured).
+## Verified & Open Items
+- Verified: Unit + synthetic speech tests (`tests/deskmate.test.mjs`) and adversarial security tests (`tests/security.test.mjs`) — confirming clean exit after edits is the final check.
+- Unverified / Needs Confirmation: Physical macOS microphone wake/STT capture (TCC returned `NotAllowedError` in headless sessions); live Windows x64 and Linux x64 execution (only unpacked builds verified); hosted external inbox email/WhatsApp delivery (requires external deployment and real `RESEND_API_KEY` / Meta WhatsApp credentials). Placeholder external domain `your-domain.example` used in README env example until deployed.

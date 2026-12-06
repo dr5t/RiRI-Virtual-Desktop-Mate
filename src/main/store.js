@@ -6,12 +6,25 @@ const { ALLOWED_BROWSERS } = require('./adapters/shared');
 const MAX_HISTORY = 30;
 const ALLOWED_SPEECH_LANGS = new Set(['auto', 'en-IN', 'hi-IN', 'en-US']);
 
+function isValidId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
+}
+
 function sanitizeUrl(value, defaultValue = '') {
-  if (typeof value !== 'string' || !value.trim()) return defaultValue;
+  if (typeof value !== 'string' || !value.trim() || /[\x00-\x1f\x7f\\]/.test(value)) return defaultValue;
   try {
     const parsed = new URL(value.trim());
-    const isLocal = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
-    if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLocal)) {
+    if (parsed.username !== '' || parsed.password !== '') return defaultValue;
+    const host = parsed.hostname.toLowerCase();
+    const bareHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+    const isLocal = bareHost === '127.0.0.1' || bareHost === 'localhost' || bareHost === '::1';
+    if (parsed.protocol === 'http:') {
+      return isLocal ? parsed.toString().replace(/\/$/, '') : defaultValue;
+    }
+    if (parsed.protocol === 'https:') {
+      if (/^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1$|fc|fd|fe80|::ffff:)/i.test(bareHost)) {
+        return defaultValue;
+      }
       return parsed.toString().replace(/\/$/, '');
     }
   } catch {}
@@ -135,7 +148,7 @@ function createStore(filePath) {
     },
 
     deleteNote(id) {
-      if (typeof id !== 'string' || !id) throw new Error('Invalid note id.');
+      if (!isValidId(id)) throw new Error('Invalid note id.');
       const state = read();
       state.notes = state.notes.filter((item) => item.id !== id);
       write(state);
@@ -183,7 +196,7 @@ function createStore(filePath) {
     },
 
     toggleTask(id) {
-      if (typeof id !== 'string' || !id) throw new Error('Invalid task id.');
+      if (!isValidId(id)) throw new Error('Invalid task id.');
       const state = read();
       let updated = null;
       const nowIso = new Date().toISOString();
@@ -198,7 +211,7 @@ function createStore(filePath) {
     },
 
     setTaskCloudSync(id, payload = {}) {
-      if (typeof id !== 'string' || !id) throw new Error('Invalid task id.');
+      if (!isValidId(id)) throw new Error('Invalid task id.');
       const state = read();
       let updated = null;
       const nowIso = new Date().toISOString();
@@ -241,7 +254,7 @@ function createStore(filePath) {
     },
 
     deleteTask(id) {
-      if (typeof id !== 'string' || !id) throw new Error('Invalid task id.');
+      if (!isValidId(id)) throw new Error('Invalid task id.');
       const state = read();
       state.tasks = state.tasks.filter((task) => task.id !== id);
       write(state);
@@ -249,7 +262,7 @@ function createStore(filePath) {
     },
 
     markTaskReminded(id) {
-      if (typeof id !== 'string' || !id) throw new Error('Invalid task id.');
+      if (!isValidId(id)) throw new Error('Invalid task id.');
       const state = read();
       state.tasks = state.tasks.map((task) => (task.id === id ? { ...task, reminded: true } : task));
       write(state);
@@ -262,6 +275,15 @@ function createStore(filePath) {
       }
       const state = read();
       const cur = state.settings;
+      const cleanToken = typeof nextSettings.cloudToken === 'string'
+        ? nextSettings.cloudToken.replace(/[\r\n\0]/g, '').trim().slice(0, 200)
+        : cur.cloudToken;
+      const cleanEmail = typeof nextSettings.cloudEmail === 'string'
+        ? nextSettings.cloudEmail.replace(/[\r\n\0]/g, '').trim().slice(0, 160)
+        : cur.cloudEmail;
+      const cleanWhatsapp = typeof nextSettings.cloudWhatsapp === 'string'
+        ? nextSettings.cloudWhatsapp.replace(/[\r\n\0]/g, '').trim().slice(0, 32)
+        : cur.cloudWhatsapp;
       const updated = {
         spokenReplies: typeof nextSettings.spokenReplies === 'boolean' ? nextSettings.spokenReplies : cur.spokenReplies,
         preferredBrowser: ALLOWED_BROWSERS.has(nextSettings.preferredBrowser) ? nextSettings.preferredBrowser : cur.preferredBrowser,
@@ -273,13 +295,13 @@ function createStore(filePath) {
         llmEndpoint: nextSettings.llmEndpoint !== undefined ? sanitizeUrl(nextSettings.llmEndpoint, cur.llmEndpoint) : cur.llmEndpoint,
         llmModel:
           typeof nextSettings.llmModel === 'string' && nextSettings.llmModel.trim()
-            ? nextSettings.llmModel.trim().slice(0, 80)
+            ? nextSettings.llmModel.replace(/[\r\n\0]/g, '').trim().slice(0, 80)
             : cur.llmModel,
         cloudEnabled: typeof nextSettings.cloudEnabled === 'boolean' ? nextSettings.cloudEnabled : cur.cloudEnabled,
         cloudEndpoint: nextSettings.cloudEndpoint !== undefined ? sanitizeUrl(nextSettings.cloudEndpoint, '') : cur.cloudEndpoint,
-        cloudToken: typeof nextSettings.cloudToken === 'string' ? nextSettings.cloudToken.trim().slice(0, 200) : cur.cloudToken,
-        cloudEmail: typeof nextSettings.cloudEmail === 'string' ? nextSettings.cloudEmail.trim().slice(0, 160) : cur.cloudEmail,
-        cloudWhatsapp: typeof nextSettings.cloudWhatsapp === 'string' ? nextSettings.cloudWhatsapp.trim().slice(0, 32) : cur.cloudWhatsapp,
+        cloudToken: cleanToken,
+        cloudEmail: cleanEmail,
+        cloudWhatsapp: cleanWhatsapp,
         cloudWhatsappOptIn:
           typeof nextSettings.cloudWhatsappOptIn === 'boolean' ? nextSettings.cloudWhatsappOptIn : cur.cloudWhatsappOptIn
       };
@@ -317,6 +339,7 @@ function createStore(filePath) {
 
 module.exports = {
   createStore,
+  sanitizeUrl,
   ALLOWED_BROWSERS,
   ALLOWED_SPEECH_LANGS
 };

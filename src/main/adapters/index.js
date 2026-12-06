@@ -5,6 +5,7 @@ const {
   ALLOWED_BROWSERS,
   ALLOWED_MEDIA_ACTIONS,
   BROWSER_LABELS,
+  validateSafeSearchUrl,
   buildSearchUrl,
   normalizeAppId
 } = require('./shared');
@@ -17,7 +18,7 @@ function getPlatformAdapter(platform = process.platform, deps = {}) {
 
 async function openBrowserSearch({ browser = 'default', site = 'web', query }, { openExternal, adapter } = {}) {
   const activeAdapter = adapter || getPlatformAdapter();
-  const requestedBrowser = ALLOWED_BROWSERS.has(browser) ? browser : null;
+  const requestedBrowser = typeof browser === 'string' && ALLOWED_BROWSERS.has(browser) ? browser : null;
   if (!requestedBrowser) {
     return {
       ok: false,
@@ -29,7 +30,7 @@ async function openBrowserSearch({ browser = 'default', site = 'web', query }, {
 
   let url;
   try {
-    url = buildSearchUrl({ site, query });
+    url = validateSafeSearchUrl(buildSearchUrl({ site, query }));
   } catch (err) {
     return { ok: false, code: 'INVALID_QUERY', fallbackAvailable: false, error: err.message };
   }
@@ -54,7 +55,7 @@ async function openBrowserSearch({ browser = 'default', site = 'web', query }, {
       query: query.trim(),
       url
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
       code: 'BROWSER_LAUNCH_FAILED',
@@ -64,7 +65,7 @@ async function openBrowserSearch({ browser = 'default', site = 'web', query }, {
       query: query.trim(),
       url,
       fallbackAvailable: requestedBrowser !== 'default',
-      error: `Failed to launch ${BROWSER_LABELS[requestedBrowser] || requestedBrowser}: ${err.message}`
+      error: `Failed to launch ${BROWSER_LABELS[requestedBrowser] || requestedBrowser}. You can open in your default browser instead.`
     };
   }
 }
@@ -76,36 +77,36 @@ async function launchAllowedApp(rawAppName, { adapter } = {}) {
     return {
       ok: false,
       code: 'UNSUPPORTED_APP',
-      error: `App "${String(rawAppName || '').trim()}" is not in DeskMate's supported desktop app list.`
+      error: 'Requested app is not in DeskMate’s supported desktop app list.'
     };
   }
   try {
     return await activeAdapter.openApp(appId);
-  } catch (err) {
+  } catch {
     return {
       ok: false,
       code: 'APP_LAUNCH_FAILED',
-      error: `Could not launch ${appId}: ${err.message}`
+      error: `Could not launch ${appId}.`
     };
   }
 }
 
 async function runMediaControl(action, { adapter } = {}) {
   const activeAdapter = adapter || getPlatformAdapter();
-  if (!ALLOWED_MEDIA_ACTIONS.has(action)) {
+  if (typeof action !== 'string' || !ALLOWED_MEDIA_ACTIONS.has(action)) {
     return {
       ok: false,
       code: 'UNSUPPORTED_MEDIA_ACTION',
-      error: `Media action "${action}" is not supported.`
+      error: 'Unsupported media action.'
     };
   }
   try {
     return await activeAdapter.controlMedia(action);
-  } catch (err) {
+  } catch {
     return {
       ok: false,
       code: 'MEDIA_CONTROL_FAILED',
-      error: `Media control failed: ${err.message}`
+      error: 'Media control action could not be completed.'
     };
   }
 }
@@ -115,6 +116,7 @@ module.exports = {
   openBrowserSearch,
   launchAllowedApp,
   runMediaControl,
+  validateSafeSearchUrl,
   buildSearchUrl,
   normalizeAppId
 };

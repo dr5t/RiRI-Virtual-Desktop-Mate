@@ -1,9 +1,15 @@
 function isValidCloudEndpoint(endpoint) {
-  if (typeof endpoint !== 'string' || !endpoint.trim()) return false;
+  if (typeof endpoint !== 'string' || !endpoint.trim() || /[\x00-\x1f\x7f]/.test(endpoint)) return false;
   try {
     const parsed = new URL(endpoint.trim());
-    const isLocal = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
-    return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLocal);
+    if (parsed.username !== '' || parsed.password !== '') return false;
+    const host = parsed.hostname.toLowerCase();
+    const bareHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+    const isLocal = bareHost === '127.0.0.1' || bareHost === 'localhost' || bareHost === '::1';
+    if (parsed.protocol === 'http:') return isLocal;
+    if (parsed.protocol !== 'https:') return false;
+    if (/^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1$|fc|fd|fe80|::ffff:)/.test(bareHost)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -84,12 +90,12 @@ async function syncCloudReminders(store, fetchFn = globalThis.fetch) {
       tasks: updatedTasks,
       message: `Synced ${optedInTasks.length} opted-in cloud reminder${optedInTasks.length === 1 ? '' : 's'}.`
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
       configured: true,
       tasks: state.tasks,
-      message: `Cloud server unreachable (${err?.message || 'network error'}). Local reminders stay active.`
+      message: 'Cloud server is unreachable right now. Local reminders stay active.'
     };
   } finally {
     clearTimeout(timer);
@@ -97,6 +103,7 @@ async function syncCloudReminders(store, fetchFn = globalThis.fetch) {
 }
 
 module.exports = {
+  isValidCloudEndpoint,
   getCloudStatus,
   syncCloudReminders
 };

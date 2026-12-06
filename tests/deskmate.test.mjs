@@ -227,6 +227,8 @@ test('cloud server requires secret auth, secures /api/sweep, prevents duplicate 
   const { server: cloudServer, db } = createCloudServer({
     dbPath: sqlitePath,
     secret: 'test-secret',
+    sweepSecret: 'test-sweep-secret',
+    allowLocalTestProvider: true,
     env: {
       RESEND_API_KEY: 're_test_key',
       EMAIL_FROM: 'DeskMate <noreply@deskmate.local>',
@@ -238,6 +240,11 @@ test('cloud server requires secret auth, secures /api/sweep, prevents duplicate 
 
   const unauthSweep = await fetch(`http://127.0.0.1:${cloudPort}/api/sweep`, { method: 'POST' });
   assert.equal(unauthSweep.status, 401);
+  const clientSweep = await fetch(`http://127.0.0.1:${cloudPort}/api/sweep`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-secret' }
+  });
+  assert.equal(clientSweep.status, 403);
   const unauthSync = await fetch(`http://127.0.0.1:${cloudPort}/api/tasks/sync`, { method: 'POST', body: '{}' });
   assert.equal(unauthSync.status, 401);
 
@@ -263,7 +270,7 @@ test('cloud server requires secret auth, secures /api/sweep, prevents duplicate 
 
   const authSweep1 = await fetch(`http://127.0.0.1:${cloudPort}/api/sweep`, {
     method: 'POST',
-    headers: { Authorization: 'Bearer test-secret' }
+    headers: { Authorization: 'Bearer test-sweep-secret' }
   });
   assert.equal(authSweep1.status, 200);
   const body1 = await authSweep1.json();
@@ -273,6 +280,7 @@ test('cloud server requires secret auth, secures /api/sweep, prevents duplicate 
 
   const sweep2 = await runDueReminderSweep(db, {
     nowMs: Date.now() + 60000,
+    allowLocalTestProvider: true,
     env: {
       RESEND_API_KEY: 're_test_key',
       EMAIL_FROM: 'DeskMate <noreply@deskmate.local>',

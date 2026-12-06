@@ -31,9 +31,32 @@ let speechEngine = null;
 let isQuitting = false;
 
 function isTrustedSender(event) {
-  if (!event || !event.senderFrame || !event.senderFrame.url) return false;
+  if (!event || !event.senderFrame || !event.sender) return false;
+  if (event.senderFrame !== event.sender.mainFrame) return false;
   const rendererUrl = pathToFileURL(path.join(__dirname, '..', 'renderer', 'index.html')).href;
-  return event.senderFrame.url.startsWith(rendererUrl);
+  return event.senderFrame.url === rendererUrl;
+}
+
+function validatePcmPayload(samples) {
+  if (!samples || typeof samples !== 'object') return false;
+  const len = samples.length;
+  if (!Number.isInteger(len) || len <= 0 || len > 32768) return false;
+  return Array.isArray(samples) || ArrayBuffer.isView(samples);
+}
+
+function safeIpc(fn) {
+  return async (event, ...args) => {
+    if (!isTrustedSender(event)) throw new Error('Unauthorized IPC sender.');
+    try {
+      return await fn(event, ...args);
+    } catch (err) {
+      const msg = typeof err?.message === 'string' ? err.message : 'Operation failed.';
+      if (/[/\\]|stack|sqlite|ENOENT|token|secret/i.test(msg)) {
+        throw new Error('Request could not be completed.');
+      }
+      throw new Error(msg.slice(0, 180));
+    }
+  };
 }
 
 function getLinuxAutostartPath() {
@@ -191,92 +214,50 @@ function createTray() {
 function registerHandlers() {
   const adapter = getPlatformAdapter();
 
-  ipcMain.handle('deskmate:load-state', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.loadState();
-  });
+  ipcMain.handle('deskmate:load-state', safeIpc(() => store.loadState()));
+  ipcMain.handle('deskmate:save-note', safeIpc((_e, payload) => store.saveNote(payload)));
+  ipcMain.handle('deskmate:delete-note', safeIpc((_e, id) => store.deleteNote(id)));
+  ipcMain.handle('deskmate:clear-notes', safeIpc(() => store.clearNotes()));
 
-  ipcMain.handle('deskmate:save-note', (event, payload) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.saveNote(payload);
-  });
-
-  ipcMain.handle('deskmate:delete-note', (event, id) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.deleteNote(id);
-  });
-
-  ipcMain.handle('deskmate:clear-notes', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.clearNotes();
-  });
-
-  ipcMain.handle('deskmate:create-task', async (event, payload) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:create-task', safeIpc(async (_e, payload) => {
     const res = store.createTask(payload);
     if (res.task.cloudSync && store.loadState().settings.cloudEnabled) {
       await syncCloudReminders(store);
     }
     return { task: res.task, tasks: store.loadState().tasks };
-  });
+  }));
 
-  ipcMain.handle('deskmate:toggle-task', async (event, id) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:toggle-task', safeIpc(async (_e, id) => {
     const res = store.toggleTask(id);
     if (res.task.cloudSync && store.loadState().settings.cloudEnabled) {
       await syncCloudReminders(store);
     }
     return { task: res.task, tasks: store.loadState().tasks };
-  });
+  }));
 
-  ipcMain.handle('deskmate:set-task-cloud', async (event, id, payload) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:set-task-cloud', safeIpc(async (_e, id, payload) => {
     const res = store.setTaskCloudSync(id, payload);
     if (store.loadState().settings.cloudEnabled) {
       await syncCloudReminders(store);
     }
     return { task: res.task, tasks: store.loadState().tasks };
-  });
+  }));
 
-  ipcMain.handle('deskmate:delete-task', (event, id) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.deleteTask(id);
-  });
+  ipcMain.handle('deskmate:delete-task', safeIpc((_e, id) => store.deleteTask(id)));
+  ipcMain.handle('deskmate:mark-task-reminded', safeIpc((_e, id) => store.markTaskReminded(id)));
 
-  ipcMain.handle('deskmate:mark-task-reminded', (event, id) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.markTaskReminded(id);
-  });
-
-  ipcMain.handle('deskmate:save-settings', (event, settings) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:save-settings', safeIpc((_e, settings) => {
     const updated = store.saveSettings(settings);
     refreshTrayMenu();
     return updated;
-  });
+  }));
 
-  ipcMain.handle('deskmate:push-history', (event, entry) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.pushHistory(entry);
-  });
+  ipcMain.handle('deskmate:push-history', safeIpc((_e, entry) => store.pushHistory(entry)));
+  ipcMain.handle('deskmate:clear-history', safeIpc(() => store.clearHistory()));
+  ipcMain.handle('deskmate:get-browsers', safeIpc(() => adapter.detectBrowsers()));
+  ipcMain.handle('deskmate:get-apps', safeIpc(() => adapter.detectApps()));
 
-  ipcMain.handle('deskmate:clear-history', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.clearHistory();
-  });
-
-  ipcMain.handle('deskmate:get-browsers', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return adapter.detectBrowsers();
-  });
-
-  ipcMain.handle('deskmate:get-apps', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return adapter.detectApps();
-  });
-
-  ipcMain.handle('deskmate:open-browser-search', async (event, payload) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:open-browser-search', safeIpc(async (_e, payload) => {
     if (!payload || typeof payload !== 'object') {
       return { ok: false, error: 'Invalid search payload.', fallbackAvailable: false };
     }
@@ -284,30 +265,32 @@ function registerHandlers() {
       { browser: payload.browser, site: payload.site, query: payload.query },
       { openExternal: (safeUrl) => shell.openExternal(safeUrl), adapter }
     );
-  });
+  }));
 
-  ipcMain.handle('deskmate:open-app', async (event, appName) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:open-app', safeIpc(async (_e, appName) => {
+    if (typeof appName !== 'string' || appName.length > 60) {
+      return { ok: false, code: 'UNSUPPORTED_APP', error: 'Invalid app name.' };
+    }
     return launchAllowedApp(appName, { adapter });
-  });
+  }));
 
-  ipcMain.handle('deskmate:media-control', async (event, action) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:media-control', safeIpc(async (_e, action) => {
+    if (typeof action !== 'string' || action.length > 30) {
+      return { ok: false, code: 'UNSUPPORTED_MEDIA_ACTION', error: 'Invalid media action.' };
+    }
     return runMediaControl(action, { adapter });
-  });
+  }));
 
-  ipcMain.handle('deskmate:notify', (event, payload) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:notify', safeIpc((_e, payload) => {
     const title = typeof payload?.title === 'string' ? payload.title.slice(0, 100) : 'DeskMate Reminder';
     const body = typeof payload?.body === 'string' ? payload.body.slice(0, 240) : '';
     if (!Notification.isSupported()) return { ok: false };
     const notice = new Notification({ title, body });
     notice.show();
     return { ok: true };
-  });
+  }));
 
-  ipcMain.handle('deskmate:check-mic-permission', async (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:check-mic-permission', safeIpc(async () => {
     if (process.platform !== 'darwin' || typeof systemPreferences.getMediaAccessStatus !== 'function') {
       return { status: 'unknown' };
     }
@@ -317,53 +300,34 @@ function registerHandlers() {
       status = granted ? 'granted' : 'denied';
     }
     return { status };
-  });
+  }));
 
-  ipcMain.handle('deskmate:speech-status', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return speechEngine.getStatus();
-  });
-
-  ipcMain.handle('deskmate:wake-start', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return speechEngine.startWake();
-  });
-
-  ipcMain.handle('deskmate:wake-audio', (event, samples) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:speech-status', safeIpc(() => speechEngine.getStatus()));
+  ipcMain.handle('deskmate:wake-start', safeIpc(() => speechEngine.startWake()));
+  ipcMain.handle('deskmate:wake-audio', safeIpc((_e, samples) => {
+    if (!validatePcmPayload(samples)) throw new Error('Invalid audio frame.');
     return speechEngine.pushWakeAudio(samples);
-  });
-
-  ipcMain.handle('deskmate:wake-stop', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return speechEngine.stopWake();
-  });
-
-  ipcMain.handle('deskmate:stt-start', (event, options) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return speechEngine.startCommand(options || {});
-  });
-
-  ipcMain.handle('deskmate:stt-audio', (event, samples) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  }));
+  ipcMain.handle('deskmate:wake-stop', safeIpc(() => speechEngine.stopWake()));
+  ipcMain.handle('deskmate:stt-start', safeIpc((_e, options) => {
+    const lang = typeof options?.lang === 'string' ? options.lang.slice(0, 16) : 'auto';
+    return speechEngine.startCommand({ lang });
+  }));
+  ipcMain.handle('deskmate:stt-audio', safeIpc((_e, samples) => {
+    if (!validatePcmPayload(samples)) throw new Error('Invalid audio frame.');
     return speechEngine.pushCommandAudio(samples);
-  });
+  }));
+  ipcMain.handle('deskmate:stt-stop', safeIpc(() => speechEngine.finishCommand()));
 
-  ipcMain.handle('deskmate:stt-stop', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return speechEngine.finishCommand();
-  });
-
-  ipcMain.handle('deskmate:set-login-item', (event, enabled) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:set-login-item', safeIpc((_e, enabled) => {
+    if (typeof enabled !== 'boolean') throw new Error('Invalid login setting.');
     const result = applyStartOnLogin(enabled);
     const settings = store.saveSettings({ startOnLogin: result.enabled });
     refreshTrayMenu();
     return { ...result, settings };
-  });
+  }));
 
-  ipcMain.handle('deskmate:get-system-status', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:get-system-status', safeIpc(() => {
     const login = readLoginSetting();
     return {
       platform: process.platform,
@@ -371,20 +335,12 @@ function registerHandlers() {
       loginSupported: login.supported,
       openAtLogin: login.enabled
     };
-  });
+  }));
 
-  ipcMain.handle('deskmate:sync-cloud', async (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return syncCloudReminders(store);
-  });
+  ipcMain.handle('deskmate:sync-cloud', safeIpc(() => syncCloudReminders(store)));
+  ipcMain.handle('deskmate:get-cloud-status', safeIpc(() => getCloudStatus(store.loadState().settings)));
 
-  ipcMain.handle('deskmate:get-cloud-status', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return getCloudStatus(store.loadState().settings);
-  });
-
-  ipcMain.handle('deskmate:show-window', (event) => {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+  ipcMain.handle('deskmate:show-window', safeIpc(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -392,7 +348,7 @@ function registerHandlers() {
       refreshTrayMenu();
     }
     return { ok: true };
-  });
+  }));
 }
 
 function createWindow({ show = true } = {}) {
@@ -408,14 +364,21 @@ function createWindow({ show = true } = {}) {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false
     }
   });
 
+  const rendererUrl = pathToFileURL(path.join(__dirname, '..', 'renderer', 'index.html')).href;
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-attach-webview', (event) => event.preventDefault());
+  mainWindow.webContents.on('will-redirect', (event, targetUrl) => {
+    if (targetUrl !== rendererUrl) event.preventDefault();
+  });
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    const allowedPrefix = pathToFileURL(path.join(__dirname, '..', 'renderer', 'index.html')).href;
-    if (!targetUrl.startsWith(allowedPrefix)) {
+    if (targetUrl !== rendererUrl) {
       event.preventDefault();
     }
   });
@@ -435,6 +398,10 @@ function createWindow({ show = true } = {}) {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (speechEngine) {
+    speechEngine.stopWake();
+    speechEngine.finishCommand();
+  }
 });
 
 app.whenReady().then(() => {

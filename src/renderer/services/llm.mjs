@@ -28,15 +28,24 @@ export async function proposeIntentWithLLM(text, config = {}) {
   if (!config.llmEnabled || !config.llmEndpoint) return null;
 
   const endpoint = String(config.llmEndpoint).trim();
+  if (/[\x00-\x1f\x7f\\]/.test(endpoint)) return null;
   let parsedUrl;
   try {
     parsedUrl = new URL(endpoint);
   } catch {
     return null;
   }
+  if (parsedUrl.username !== '' || parsedUrl.password !== '') return null;
 
-  const isLocal = parsedUrl.hostname === '127.0.0.1' || parsedUrl.hostname === 'localhost';
-  if (!isLocal && parsedUrl.protocol !== 'https:') {
+  const bareHost = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLocal = bareHost === '127.0.0.1' || bareHost === 'localhost' || bareHost === '::1';
+  if (parsedUrl.protocol === 'http:') {
+    if (!isLocal) return null;
+  } else if (parsedUrl.protocol === 'https:') {
+    if (/^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1$|fc|fd|fe80|::ffff:)/i.test(bareHost)) {
+      return null;
+    }
+  } else {
     return null;
   }
 
