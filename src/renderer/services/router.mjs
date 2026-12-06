@@ -93,9 +93,9 @@ function normalizeSpeechText(text) {
     .replace(/^(?:hey\s+)?riri[,:\s]+/i, '')
     .replace(/^(?:and\s+search\s+(?:for\s+)?)?(brave|chrome|safari|edge|firefox)\s*k(?:h)?olo\b/i, '$1 kholo')
     .replace(/\byoutube\s+pa\s*lo[\s-]*(?:fi|fee)\b/gi, 'youtube par lo-fi')
-    .replace(/\bshyam(?=\s+\d{1,2}\s*(?::\d{2})?\s*bh?a?je\b)/gi, 'shaam')
-    .replace(/\bbhaje\b/gi, 'baje')
-    .replace(/\byaa?d\s+dill?a(?:\s+d[eo]na?)?/gi, 'yaad dila dena')
+    .replace(/\b(?:shyam|shams)\b(?=\s+\d{1,2}\s*(?::\d{2})?\s*(?:bhaje|bhajya|bajya|baje|bje)\b)/gi, 'shaam')
+    .replace(/\b(?:bhaje|bhajya|bajya)\b/gi, 'baje')
+    .replace(/\byaa?d\s*dill?a(?:\s*d[eo]na?)?/gi, 'yaad dila dena')
     .replace(/[.!?।]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();

@@ -398,6 +398,7 @@ function createPackDownloadManager({
         text: '',
         sid: 0,
         speed: 1.0,
+        enableExternalBuffer: false,
         generationConfig: { phonemeCodepoints, speed: 1.0 }
       });
       if (!audio?.samples?.length) return { ok: false, error: 'No audio generated.' };
