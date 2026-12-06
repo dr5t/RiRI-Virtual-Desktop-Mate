@@ -33,6 +33,10 @@ import {
   clearHistory,
   syncCloudReminders,
   getCloudStatus,
+  getLocalLlmStatus,
+  startLocalLlmDownload,
+  cancelLocalLlmDownload,
+  askLocalLlm,
   parseDueTime,
   formatDueTime,
   formatClockIST
@@ -67,6 +71,8 @@ const state = {
     cloudWhatsappOptIn: false
   },
   llmApiKey: '',
+  chatHistory: [],
+  localLlmStatus: { state: 'missing', percent: 0, receivedBytes: 0, totalBytes: 1117320736, error: '' },
   activeView: 'desk',
   taskFilter: 'all',
   listeningSession: null,
@@ -112,6 +118,7 @@ const els = {
   lastTranscript: document.getElementById('last-transcript'),
   statusBanner: document.getElementById('status-banner'),
   statusMessage: document.getElementById('status-message'),
+  openAiSetupBtn: document.getElementById('open-ai-setup-btn'),
   stopConvoBtn: document.getElementById('stop-convo-btn'),
   dueCompleteBtn: document.getElementById('due-complete-btn'),
   dueSnoozeBtn: document.getElementById('due-snooze-btn'),
@@ -156,6 +163,11 @@ const els = {
   llmModelInput: document.getElementById('llm-model-input'),
   llmApiKeyInput: document.getElementById('llm-apikey-input'),
   llmDetectBtn: document.getElementById('llm-detect-btn'),
+  localLlmStatus: document.getElementById('local-llm-status'),
+  localLlmProgress: document.getElementById('local-llm-progress'),
+  localLlmDownloadBtn: document.getElementById('local-llm-download-btn'),
+  localLlmCancelBtn: document.getElementById('local-llm-cancel-btn'),
+  localLlmRetryBtn: document.getElementById('local-llm-retry-btn'),
   appsGrid: document.getElementById('apps-grid'),
   filterBtns: Array.from(document.querySelectorAll('.filter-btn')),
   taskForm: document.getElementById('task-form'),
@@ -232,12 +244,20 @@ function setMode(mode) {
     'is-speaking',
     'is-wake',
     'is-asleep',
-    'is-muted'
+    'is-muted',
+    'is-thinking'
   );
   els.equalizer.classList.remove('is-active', 'is-speaking');
   els.micButton.classList.remove('is-listening');
   els.micButton.setAttribute('aria-pressed', 'false');
   els.stopConvoBtn.hidden = !state.conversationActive;
+
+  if (mode === 'thinking') {
+    els.consoleModePill.textContent = 'THINKING';
+    els.consoleModePill.classList.add('is-thinking');
+    els.micLabel.textContent = 'Push to Talk';
+    return;
+  }
 
   if (mode === 'listening') {
     els.consoleModePill.textContent = state.conversationActive ? 'FOLLOW-UP' : 'LISTENING';
@@ -299,7 +319,7 @@ function setMode(mode) {
 
 function setStatus(
   message,
-  { ok = true, fallbackSearch = null, pendingConfirmation = null, dueTaskId = null, errorMode = 'error' } = {}
+  { ok = true, fallbackSearch = null, pendingConfirmation = null, dueTaskId = null, showAiSetup = false, errorMode = 'error' } = {}
 ) {
   els.statusMessage.textContent = message;
   els.statusBanner.classList.toggle('is-ok', ok);
@@ -307,6 +327,7 @@ function setStatus(
   state.fallbackSearch = fallbackSearch;
   state.pendingConfirmation = pendingConfirmation;
   state.activeDueTaskId = dueTaskId;
+  els.openAiSetupBtn.hidden = !showAiSetup;
   els.fallbackBrowserBtn.hidden = !fallbackSearch;
   els.confirmActionBtn.hidden = !pendingConfirmation;
   els.cancelActionBtn.hidden = !pendingConfirmation;
@@ -826,6 +847,38 @@ async function runIntent(intent, rawLabel, { confirmed = false, waitForSpeech = 
   return outcome;
 }
 
+function renderLocalLlmSetup() {
+  const st = state.localLlmStatus || { state: 'missing', percent: 0, receivedBytes: 0, totalBytes: 1117320736 };
+  const isDownloading = st.state === 'downloading';
+  const isReady = st.state === 'ready';
+  const isRetry = st.state === 'error' || st.state === 'cancelled';
+
+  els.localLlmDownloadBtn.hidden = isDownloading || isReady || isRetry;
+  els.localLlmCancelBtn.hidden = !isDownloading;
+  els.localLlmRetryBtn.hidden = !isRetry;
+  els.localLlmProgress.hidden = !isDownloading;
+  if (isDownloading) {
+    els.localLlmProgress.value = Number(st.percent || 0);
+    const gotMb = Math.round((st.receivedBytes || 0) / 1048576);
+    const totalMb = Math.round((st.totalBytes || 1117320736) / 1048576);
+    els.localLlmStatus.textContent = `Downloading offline model: ${gotMb} / ${totalMb} MiB (${st.percent || 0}%)...`;
+    return;
+  }
+  if (isReady) {
+    els.localLlmStatus.textContent = 'Ready: offline AI answers active (zero uploads, no API key required).';
+    return;
+  }
+  if (st.state === 'cancelled') {
+    els.localLlmStatus.textContent = 'Download cancelled. Retry anytime to enable offline AI answers.';
+    return;
+  }
+  if (st.state === 'error') {
+    els.localLlmStatus.textContent = `Download error: ${st.error || 'Could not download model.'} Check connection and retry.`;
+    return;
+  }
+  els.localLlmStatus.textContent = 'Not installed yet. Built-in commands work without it; download (~1.04 GiB) for offline AI Q&A.';
+}
+
 async function runTextCommand(rawText, { waitForSpeech = false } = {}) {
   const clean = String(rawText || '').trim();
   els.lastTranscript.textContent = clean || '—';
@@ -837,27 +890,42 @@ async function runTextCommand(rawText, { waitForSpeech = false } = {}) {
     });
 
     if (intent.type === 'unsupported' && clean) {
-      if (state.settings.llmEnabled) {
-        setStatus('Checking configured chat/intent LLM...', { ok: true });
+      if (state.localLlmStatus?.state === 'ready') {
+        setMode('thinking');
+        els.statusMessage.textContent = 'Thinking offline...';
+        const chatRes = await askLocalLlm(clean, state.chatHistory);
+        if (chatRes?.ok && chatRes.reply) {
+          state.chatHistory = [...state.chatHistory, { role: 'user', text: clean }, { role: 'assistant', text: chatRes.reply }].slice(-12);
+          intent = validateIntent({ type: 'chat_reply', reply: chatRes.reply, raw: clean });
+        } else {
+          setStatus(chatRes?.error || 'Offline AI model could not generate an answer.', { ok: false, showAiSetup: true });
+          return;
+        }
+      } else if (state.settings.llmEnabled) {
+        setMode('thinking');
+        els.statusMessage.textContent = 'Checking configured chat/intent LLM...';
         const proposed = await proposeIntentWithLLM(clean, {
           ...state.settings,
           llmApiKey: state.llmApiKey
         });
         if (proposed) {
           intent = validateIntent({ ...proposed, raw: clean });
+          if (intent.type === 'chat_reply') {
+            state.chatHistory = [...state.chatHistory, { role: 'user', text: clean }, { role: 'assistant', text: intent.reply }].slice(-12);
+          }
         } else {
           intent = {
             type: 'unsupported',
             raw: clean,
-            reason: 'No response from the configured LLM endpoint. Verify it is running in Setup or use a supported command.'
+            reason: 'Configured LLM endpoint did not respond. Verify Setup or download the built-in offline AI model.'
           };
         }
       } else {
-        intent = {
-          type: 'unsupported',
-          raw: clean,
-          reason: 'No local or cloud chat LLM is configured. Enable Ollama in Setup or type "help" for built-in commands.'
-        };
+        setStatus(
+          'Offline AI model is not downloaded yet (Qwen 2.5 1.5B, ~1.04 GiB). Set it up in Setup for general Q&A, or type "help" for built-in commands.',
+          { ok: false, showAiSetup: true }
+        );
+        return;
       }
     }
 
@@ -1371,6 +1439,42 @@ function bindEvents() {
     setStatus(res.message, { ok: res.ok });
   });
 
+  els.openAiSetupBtn.addEventListener('click', () => {
+    applyView('setup');
+    els.localLlmDownloadBtn.focus();
+  });
+
+  els.localLlmDownloadBtn.addEventListener('click', async () => {
+    state.localLlmStatus = { ...state.localLlmStatus, state: 'downloading', percent: 0, receivedBytes: 0 };
+    renderLocalLlmSetup();
+    state.localLlmStatus = await startLocalLlmDownload();
+    renderLocalLlmSetup();
+    if (state.localLlmStatus.state === 'ready') {
+      setStatus('Built-in offline AI model downloaded and ready.', { ok: true });
+    }
+  });
+
+  els.localLlmRetryBtn.addEventListener('click', async () => {
+    state.localLlmStatus = { ...state.localLlmStatus, state: 'downloading', percent: 0, receivedBytes: 0 };
+    renderLocalLlmSetup();
+    state.localLlmStatus = await startLocalLlmDownload();
+    renderLocalLlmSetup();
+    if (state.localLlmStatus.state === 'ready') {
+      setStatus('Built-in offline AI model downloaded and ready.', { ok: true });
+    }
+  });
+
+  els.localLlmCancelBtn.addEventListener('click', async () => {
+    await cancelLocalLlmDownload();
+  });
+
+  if (window.deskmateAPI?.onLocalLlmProgress) {
+    window.deskmateAPI.onLocalLlmProgress((status) => {
+      state.localLlmStatus = status;
+      renderLocalLlmSetup();
+    });
+  }
+
   els.llmToggle.addEventListener('click', async () => {
     state.settings = await saveSettings({ llmEnabled: !state.settings.llmEnabled });
     renderSettings();
@@ -1459,12 +1563,13 @@ async function init() {
   bindEvents();
 
   if (window.deskmateAPI) {
-    const [loaded, browsers, apps, sys, cloud] = await Promise.all([
+    const [loaded, browsers, apps, sys, cloud, localAi] = await Promise.all([
       window.deskmateAPI.loadState(),
       getAvailableBrowsers(),
       getAvailableApps(),
       window.deskmateAPI.getSystemStatus(),
-      getCloudStatus()
+      getCloudStatus(),
+      getLocalLlmStatus()
     ]);
     state.notes = loaded.notes || [];
     state.tasks = loaded.tasks || [];
@@ -1474,6 +1579,7 @@ async function init() {
     state.apps = apps;
     state.system = sys;
     state.cloudStatus = cloud;
+    state.localLlmStatus = localAi;
   } else {
     state.browsers = await getAvailableBrowsers();
   }
@@ -1490,6 +1596,7 @@ async function init() {
   }
 
   renderSettings();
+  renderLocalLlmSetup();
   renderWakeControls();
   renderBrowsers();
   renderApps();

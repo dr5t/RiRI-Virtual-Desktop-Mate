@@ -134,6 +134,7 @@
                 <span id="status-message">Console ready. Typed commands work anytime.</span>
               </div>
               <div class="banner-actions">
+                <button type="button" id="open-ai-setup-btn" class="small-btn" hidden>Setup Local AI</button>
                 <button type="button" id="stop-convo-btn" class="small-btn" hidden>End Voice</button>
                 <button type="button" id="due-complete-btn" class="small-btn primary-btn" hidden>Complete</button>
                 <button type="button" id="due-snooze-btn" class="small-btn" hidden>Snooze 10m</button>
@@ -369,8 +370,20 @@
               <div class="apps-grid" id="apps-grid"></div>
             </div>
 
+            <div class="setup-box" id="local-ai-box">
+              <h3>Built-in Offline AI (No Ollama / No API Key)</h3>
+              <p class="hint-text">Model: <strong>Qwen 2.5 1.5B Instruct (Q4_K_M GGUF)</strong> &middot; Download: 1.04 GiB (~1.12 GB) &middot; Storage: ~1.2 GB free disk &middot; RAM: ~2.0 GB &middot; License: Apache-2.0 &middot; Languages: English, Hindi, Hinglish.</p>
+              <p class="hint-text" id="local-llm-status">Checking offline AI model status...</p>
+              <progress id="local-llm-progress" class="model-progress" max="100" value="0" hidden></progress>
+              <div class="banner-actions">
+                <button type="button" id="local-llm-download-btn" class="small-btn primary-btn">Download (~1.04 GiB)</button>
+                <button type="button" id="local-llm-cancel-btn" class="small-btn" hidden>Cancel</button>
+                <button type="button" id="local-llm-retry-btn" class="small-btn primary-btn" hidden>Retry Download</button>
+              </div>
+            </div>
+
             <div class="setup-box">
-              <h3>Assistant Chat &amp; Intent LLM</h3>
+              <h3>Assistant Chat &amp; Intent LLM (Optional Override)</h3>
               <p class="hint-text" id="llm-status-hint">Off by default. Prefers a local Ollama endpoint; external providers only run when explicitly configured (typed/transcribed text only, never raw audio).</p>
               <form id="llm-form" class="llm-form">
                 <div class="setup-row">

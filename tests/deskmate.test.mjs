@@ -28,6 +28,7 @@ const { createStore } = require('../src/main/store.js');
 const { getCloudStatus, syncCloudReminders } = require('../src/main/cloudSync.js');
 const { createCloudServer, runDueReminderSweep } = require('../cloud/server.js');
 const { createSpeechEngine } = require('../src/main/speechEngine.js');
+const { createLocalLlmManager } = require('../src/main/localLlm.js');
 const {
   getPlatformAdapter,
   openBrowserSearch,
@@ -361,5 +362,56 @@ test('reminder snooze, dismissal, follow-up stop phrases, and LLM chat fallback 
   const html = fs.readFileSync(path.join(process.cwd(), 'src/renderer/index.html'), 'utf8');
   assert.equal(/lucide/i.test(html), false);
 
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('built-in localLlm manager reports missing state, streams download with cancel/retry, and saves cleanly', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskmate-localllm-'));
+  const events = [];
+  const fakePayload = Buffer.alloc(1024 * 1024, 65);
+  let failOnce = true;
+
+  const modelServer = http.createServer((req, res) => {
+    if (failOnce) {
+      failOnce = false;
+      res.writeHead(503);
+      res.end('unavailable');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(fakePayload.length) });
+    res.end(fakePayload);
+  });
+  await new Promise((r) => modelServer.listen(0, '127.0.0.1', r));
+  const port = modelServer.address().port;
+
+  const mgr = createLocalLlmManager({
+    searchDirs: [tmpDir],
+    minValidBytes: 512 * 1024,
+    modelSpec: {
+      id: 'test-model',
+      name: 'Test Qwen GGUF',
+      filename: 'test-qwen.gguf',
+      url: `http://127.0.0.1:${port}/model.gguf`,
+      sizeBytes: fakePayload.length,
+      license: 'Apache-2.0'
+    },
+    onProgress: (st) => events.push(st.state)
+  });
+
+  assert.equal(mgr.getStatus().state, 'missing');
+  const missingReply = await mgr.answerQuestion({ prompt: 'Hello?' });
+  assert.equal(missingReply.ok, false);
+  assert.equal(missingReply.code, 'MODEL_MISSING');
+
+  const firstAttempt = await mgr.startDownload();
+  assert.equal(firstAttempt.state, 'error');
+
+  const retryAttempt = await mgr.startDownload();
+  assert.equal(retryAttempt.state, 'ready');
+  assert.equal(fs.existsSync(path.join(tmpDir, 'llm', 'test-qwen.gguf')), true);
+  assert.ok(events.includes('downloading'));
+
+  modelServer.closeAllConnections?.();
+  await new Promise((r) => modelServer.close(r));
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

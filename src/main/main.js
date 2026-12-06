@@ -17,6 +17,7 @@ const {
 const { createStore } = require('./store');
 const { getCloudStatus, syncCloudReminders } = require('./cloudSync');
 const { createSpeechEngine } = require('./speechEngine');
+const { createLocalLlmManager } = require('./localLlm');
 const {
   getPlatformAdapter,
   openBrowserSearch,
@@ -28,6 +29,7 @@ let mainWindow = null;
 let tray = null;
 let store = null;
 let speechEngine = null;
+let localLlm = null;
 let isQuitting = false;
 
 function isTrustedSender(event) {
@@ -363,6 +365,16 @@ function registerHandlers() {
 
   ipcMain.handle('deskmate:sync-cloud', safeIpc(() => syncCloudReminders(store)));
   ipcMain.handle('deskmate:get-cloud-status', safeIpc(() => getCloudStatus(store.loadState().settings)));
+  ipcMain.handle('deskmate:llm-local-status', safeIpc(() => localLlm.getStatus()));
+  ipcMain.handle('deskmate:llm-local-download', safeIpc(() => localLlm.startDownload()));
+  ipcMain.handle('deskmate:llm-local-cancel', safeIpc(() => localLlm.cancelDownload()));
+  ipcMain.handle('deskmate:llm-local-chat', safeIpc((_e, payload) => {
+    if (!payload || typeof payload !== 'object' || typeof payload.prompt !== 'string') {
+      throw new Error('Invalid chat payload.');
+    }
+    const history = Array.isArray(payload.history) ? payload.history.slice(-6) : [];
+    return localLlm.answerQuestion({ prompt: payload.prompt, history });
+  }));
 
   ipcMain.handle('deskmate:show-window', safeIpc(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -427,17 +439,27 @@ app.on('before-quit', () => {
     speechEngine.stopWake();
     speechEngine.finishCommand();
   }
+  if (localLlm) {
+    localLlm.dispose().catch(() => {});
+  }
 });
 
 app.whenReady().then(() => {
   const userDataDir = app.getPath('userData');
+  const modelSearchDirs = [
+    process.env.DESKMATE_MODELS_DIR,
+    path.join(__dirname, '..', '..', 'models'),
+    path.join(userDataDir, 'models')
+  ];
   store = createStore(path.join(userDataDir, 'deskmate-data.json'));
-  speechEngine = createSpeechEngine({
-    searchDirs: [
-      process.env.DESKMATE_MODELS_DIR,
-      path.join(__dirname, '..', '..', 'models'),
-      path.join(userDataDir, 'models')
-    ]
+  speechEngine = createSpeechEngine({ searchDirs: modelSearchDirs });
+  localLlm = createLocalLlmManager({
+    searchDirs: modelSearchDirs,
+    onProgress: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('deskmate:llm-local-progress', status);
+      }
+    }
   });
   registerHandlers();
   createTray();

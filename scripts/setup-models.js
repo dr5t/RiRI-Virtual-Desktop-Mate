@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { LOCAL_CHAT_MODEL } = require('../src/main/localLlm');
 
 const MODELS_DIR = process.env.DESKMATE_MODELS_DIR || path.join(__dirname, '..', 'models');
 
@@ -24,21 +25,44 @@ const ASSETS = [
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.tar.bz2',
     archiveName: 'whisper-small.tar.bz2',
     extractDir: path.join(MODELS_DIR, 'whisper')
+  },
+  {
+    name: 'llm',
+    optionalByDefault: true,
+    checkFile: path.join(MODELS_DIR, 'llm', LOCAL_CHAT_MODEL.filename),
+    url: LOCAL_CHAT_MODEL.url,
+    directFile: path.join(MODELS_DIR, 'llm', LOCAL_CHAT_MODEL.filename)
   }
 ];
 
 async function downloadFile(url, destPath) {
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok) throw new Error(`Failed to download ${url}: HTTP ${res.status}`);
-  const buffer = Buffer.from(await res.arrayBuffer());
-  fs.writeFileSync(destPath, buffer);
+  if (!res.ok || !res.body) throw new Error(`Failed to download ${url}: HTTP ${res.status}`);
+  const writer = fs.createWriteStream(destPath);
+  const reader = res.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && !writer.write(Buffer.from(value))) {
+        await new Promise((r) => writer.once('drain', r));
+      }
+    }
+    await new Promise((resolve, reject) => {
+      writer.end(() => resolve());
+      writer.on('error', reject);
+    });
+  } catch (err) {
+    writer.destroy();
+    throw err;
+  }
 }
 
 async function ensureModels({ only } = {}) {
   fs.mkdirSync(MODELS_DIR, { recursive: true });
   for (const item of ASSETS) {
-    if (only && !only.includes(item.name)) continue;
+    if (only ? !only.includes(item.name) : item.optionalByDefault) continue;
     if (fs.existsSync(item.checkFile)) {
       console.log(`[ok] ${item.name} already present`);
       continue;

@@ -178,6 +178,34 @@ export async function getCloudStatus() {
   return bridge.getCloudStatus();
 }
 
+export async function getLocalLlmStatus() {
+  const bridge = getBridge();
+  if (!bridge?.getLocalLlmStatus) {
+    return { state: 'missing', error: 'Built-in local AI requires the DeskMate Electron app.' };
+  }
+  return bridge.getLocalLlmStatus();
+}
+
+export async function startLocalLlmDownload() {
+  const bridge = getBridge();
+  if (!bridge?.startLocalLlmDownload) return { state: 'error', error: 'Unavailable outside Electron.' };
+  return bridge.startLocalLlmDownload();
+}
+
+export async function cancelLocalLlmDownload() {
+  const bridge = getBridge();
+  if (!bridge?.cancelLocalLlmDownload) return { ok: false };
+  return bridge.cancelLocalLlmDownload();
+}
+
+export async function askLocalLlm(prompt, history = []) {
+  const bridge = getBridge();
+  if (!bridge?.askLocalLlm) {
+    return { ok: false, error: 'Built-in local AI is unavailable outside Electron.' };
+  }
+  return bridge.askLocalLlm({ prompt, history });
+}
+
 export async function executeCommand(intent, deps = {}) {
   return routeExecuteCommand(intent, {
     openBrowserSearch: deps.openBrowserSearch || openBrowserSearch,

@@ -33,6 +33,16 @@ contextBridge.exposeInMainWorld('deskmateAPI', {
   getSystemStatus: () => ipcRenderer.invoke('deskmate:get-system-status'),
   syncCloudReminders: () => ipcRenderer.invoke('deskmate:sync-cloud'),
   getCloudStatus: () => ipcRenderer.invoke('deskmate:get-cloud-status'),
+  getLocalLlmStatus: () => ipcRenderer.invoke('deskmate:llm-local-status'),
+  startLocalLlmDownload: () => ipcRenderer.invoke('deskmate:llm-local-download'),
+  cancelLocalLlmDownload: () => ipcRenderer.invoke('deskmate:llm-local-cancel'),
+  askLocalLlm: (payload) => ipcRenderer.invoke('deskmate:llm-local-chat', payload),
+  onLocalLlmProgress: (handler) => {
+    if (typeof handler !== 'function') return () => {};
+    const listener = (_event, payload) => handler(payload);
+    ipcRenderer.on('deskmate:llm-local-progress', listener);
+    return () => ipcRenderer.removeListener('deskmate:llm-local-progress', listener);
+  },
   showWindow: () => ipcRenderer.invoke('deskmate:show-window'),
   onTrayAction: (handler) => {
     if (typeof handler !== 'function') return () => {};
