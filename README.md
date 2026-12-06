@@ -7,7 +7,8 @@ DeskMate is a local-first Electron desktop virtual assistant with an uncluttered
 - **Focused Radio-Desk UI**: Keeps the main `Desk` screen uncluttered—showing wake/listening status, one command bar with speech language selector, four quick actions, and today's real pending tasks—while placing `Notes`, `Log`, and `Setup` in their dedicated sections. Respects `prefers-reduced-motion` with restrained open, mic-ring, equalizer, and soft due-highlight animations.
 - **System Tray & Start with Computer**: Optional `Start with computer` launches DeskMate quietly into the tray/menu bar (`--launched-at-login` / `openAsHidden`) with no DeskMate account login. Closing the window hides it to the tray until explicit quit.
 - **Real Local Wake-Word Detector ("Hey RiRI")**:
-  - Separate component (`src/main/speechEngine.js` + `src/renderer/services/wakeWord.mjs`) using **Silero VAD** (`silero_vad.onnx`) + **Whisper Base int8 (`language: 'en'`)** on in-memory 16 kHz PCM frames.
+  - Separate component (`src/main/speechEngine.js` + `src/renderer/services/wakeWord.mjs`) using **Silero VAD** (`silero_vad.onnx`) + **Whisper Small int8 (`language: 'en'`)** (falling back to Whisper Base int8) on in-memory 16 kHz PCM frames.
+  - Chosen over `sherpa-onnx` `KeywordSpotter` (`gigaspeech-3.3M`), which returned zero matches for out-of-vocabulary `"Hey RiRI"` across thresholds `0.02..0.25`. Measured wake benchmarks: ~`0.55%` idle CPU over 3s silence, `760–866 ms` post-pause wake latency, and `0/4` false activations on `"Hey Siri"`, `"Hey Riya"`, and `"Hey really"`.
   - Runs locally only while DeskMate is running and the computer is awake (`powerMonitor` suspend/resume aware), with Mute and Pause controls.
   - On `"Hey RiRI"`, brings the window forward, plays a subtle chime, says `"Hmm, what’s on today?"`, captures one command until a natural pause, and replies in voice and text.
   - Never saves or uploads raw microphone recordings. Falls back cleanly to push-to-talk and typed commands when mic access or models are missing.
@@ -84,7 +85,7 @@ npm run package:linux
 Local tasks, notes, and in-session reminders require **no sign-in and no API keys**. For reminders when your computer is off:
 
 1. Host `cloud/server.js` (for example on a VPS, Fly.io, Render persistent disk, or Railway) with `npm run cloud` and these server-side environment variables:
-   - `DESKMATE_CLOUD_SECRET` — shared bearer token protecting sync and sweep routes
+   - `DESKMATE_CLOUD_SECRET` — **required** shared bearer token protecting `/api/tasks`, `/api/tasks/sync`, `/api/tasks/:id/complete`, and `/api/sweep` (`503` if unset, `401` on invalid token)
    - `CLOUD_DB_PATH` — path to persistent SQLite database (defaults to `cloud/cloud-db.sqlite`)
    - `RESEND_API_KEY` and `EMAIL_FROM` — required for **Email** delivery via Resend (free tier available; API key stays server-side)
    - `EMAIL_API_URL` — optional override (defaults to `https://api.resend.com/emails`)
@@ -115,9 +116,9 @@ Virtual Desktop Mate/
 
 ## ![Limits](assets/icons/limits.svg) Limitations & Supported OSes
 
-- **Wake-Word Model Scope**: `"Hey RiRI"` detection uses Silero VAD + Whisper Base int8 (`language: 'en'`), not a custom Hindi-trained wake model. No Hindi wake-word training is claimed. It reliably detects Indian-English and US-English `"Hey RiRI"` / `"Hey Ri Ri"` pronunciations in testing, while heavily slurred `"Ree Ree"` can mishear as `"Hey, really?"` and be rejected.
-- **Offline STT Limitations**: Whisper Small int8 handles English, Hindi Devanagari, and Hinglish offline (~244M params, ~350 MB int8 weights on disk), though uncommon technical loanwords in Devanagari (for example `"नॉर्मलाइजेशन"`) can occasionally transcribe phonetically (for example `"नोड सेव करो"`). Requires running `npm run setup:models` once (~800 MB download).
+- **Wake-Word Model Scope**: `"Hey RiRI"` detection uses Silero VAD + Whisper Small int8 (`language: 'en'`), not `sherpa-onnx` `KeywordSpotter` (`gigaspeech-3.3M` failed to match `"Hey RiRI"`) and not a Hindi-trained wake model. No Hindi wake-word training is claimed.
+- **Live Microphone Capture**: In this headless macOS test session, macOS TCC returned `status: denied` (`NotAllowedError`) for `Electron.app`; real interactive macOS microphone permission grant and live spoken voice capture from physical hardware remain to be confirmed in an interactive user desktop session. Offline wake and Hinglish/Hindi STT were verified using synthesized 16 kHz WAV audio (`macOS say` voices `Aman`, `Tara`, `Rishi`, `Lekha`, `Samantha`) fed through `speechEngine.js`.
 - **OS Verification Scope**:
-  - **macOS (`darwin-arm64`)**: Live Electron launch, `--launched-at-login` tray startup, real MacBook Air microphone enumeration, offline wake + Hindi/English audio transcription, `Lekha (hi-IN)` Hindi TTS detection, and closed-app SQLite cloud reminder delivery were all verified live.
-  - **Windows & Linux**: `sherpa-onnx-node` includes prebuilt binaries for Windows (`x64`/`arm64`/`ia32`) and Linux (`x64`/`arm64`), OS adapters are unit-tested with mocks, and unpacked builds (`win-arm64-unpacked`, `linux-arm64-unpacked`) succeeded—however **live desktop execution on native Windows and Linux hardware is untested** here.
-- **External Email/WhatsApp Delivery**: Closed-app delivery was verified live using `cloud/server.js` against a local test HTTP email sink; external Resend/Meta WhatsApp delivery requires hosting `cloud/server.js` with real `RESEND_API_KEY` / Meta credentials.
+  - **macOS (`darwin-arm64`)**: Live Electron launch, `--launched-at-login` tray startup, `NotAllowedError` permission fallback, offline wake + Hindi/English audio transcription, `Lekha (hi-IN)` Hindi TTS detection, and closed-app local SQLite cloud sweep were verified.
+  - **Windows x64 & Linux x64**: Unpacked builds (`dist/win-unpacked/DeskMate.exe` and `dist/linux-unpacked/deskmate`) succeeded and `sherpa-onnx-node` ships prebuilt x64 binaries, while **live runtime execution on Windows x64 and Linux x64 is untested** (no Windows/Linux/Docker host here).
+- **PC-Off Hosted Delivery**: Closed-app sweep and duplicate-send prevention were verified locally with Electron quit against a local HTTP test email sink. **Hosted PC-off delivery to a real external inbox is unverified** until `cloud/server.js` is deployed with a real `RESEND_API_KEY` (and optional Meta WhatsApp credentials).

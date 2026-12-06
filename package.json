@@ -10,8 +10,8 @@
     "cloud": "node cloud/server.js",
     "test": "node --test tests/*.test.mjs",
     "package:mac": "electron-builder --mac dir",
-    "package:win": "electron-builder --win dir",
-    "package:linux": "electron-builder --linux dir",
+    "package:win": "electron-builder --win dir --x64",
+    "package:linux": "electron-builder --linux dir --x64",
     "package": "electron-builder --mac"
   },
   "keywords": [

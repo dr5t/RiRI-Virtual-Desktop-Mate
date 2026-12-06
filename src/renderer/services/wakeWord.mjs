@@ -1,6 +1,6 @@
 import { startMicPcmStream } from './micStream.mjs';
 
-const WAKE_REGEX = /\bhey[\s,]+(?:riri|ri-ri|ri\s+ri|reeree|ree-ree|reery|reary|reerie)\b/i;
+const WAKE_REGEX = /\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri)\b/i;
 
 export function matchesWakePhrase(text) {
   return WAKE_REGEX.test(String(text || ''));
@@ -8,7 +8,7 @@ export function matchesWakePhrase(text) {
 
 export function extractPostWakeCommand(text) {
   const clean = String(text || '').trim();
-  const match = clean.match(/\bhey[\s,]+(?:riri|ri-ri|ri\s+ri|reeree|ree-ree|reery|reary|reerie)[,:\s]*(.*)$/i);
+  const match = clean.match(/\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri)[,:\s]*(.*)$/i);
   if (!match) return '';
   return match[1].replace(/^[.,!?।:\s]+|[.,!?।\s]+$/g, '').trim();
 }

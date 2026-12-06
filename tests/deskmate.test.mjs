@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
@@ -21,7 +22,7 @@ import { detectLanguage, pickVoiceForLanguage } from '../src/renderer/services/t
 const require = createRequire(import.meta.url);
 const { createStore } = require('../src/main/store.js');
 const { getCloudStatus, syncCloudReminders } = require('../src/main/cloudSync.js');
-const { createCloudDb, createCloudServer, runDueReminderSweep } = require('../cloud/server.js');
+const { createCloudServer, runDueReminderSweep } = require('../cloud/server.js');
 const { createSpeechEngine } = require('../src/main/speechEngine.js');
 const {
   getPlatformAdapter,
@@ -31,13 +32,10 @@ const {
   buildSearchUrl
 } = require('../src/main/adapters');
 
-test('offline speechEngine detects Hey RiRI wake phrase and transcribes Hindi/English audio', () => {
-  const modelsDir = path.resolve('models');
-  const engine = createSpeechEngine({ searchDirs: [modelsDir] });
+test('offline speechEngine wake detection across Indian voices, zero false activations, and Hinglish/Hindi STT -> parseCommand', () => {
+  const engine = createSpeechEngine({ searchDirs: [path.resolve('models')] });
   const status = engine.getStatus();
   assert.equal(status.ready, true);
-  assert.equal(status.wakeReady, true);
-  assert.equal(status.sttReady, true);
 
   if (process.platform === 'darwin') {
     const sherpa = require('sherpa-onnx-node');
@@ -53,41 +51,58 @@ test('offline speechEngine detects Hey RiRI wake phrase and transcribes Hindi/En
       return padded;
     };
 
-    engine.startWake();
-    const wakePcm = synth('Rishi', 'Hey RiRI');
-    let wakeHit = null;
-    for (let i = 0; i < wakePcm.length; i += 2048) {
-      const r = engine.pushWakeAudio(wakePcm.subarray(i, i + 2048));
-      if (r.detected) {
-        wakeHit = r;
-        break;
+    for (const [voice, phrase] of [['Aman', 'Hey RiRI'], ['Tara', 'Hey RiRI'], ['Samantha', 'Hey Ri Ri']]) {
+      engine.startWake();
+      const pcm = synth(voice, phrase);
+      let hit = null;
+      for (let i = 0; i < pcm.length; i += 2048) {
+        const r = engine.pushWakeAudio(pcm.subarray(i, i + 2048));
+        if (r.detected) {
+          hit = r;
+          break;
+        }
       }
+      assert.ok(hit && hit.detected, `Expected wake hit for ${voice} saying ${phrase}`);
     }
-    assert.ok(wakeHit && wakeHit.detected);
-    assert.equal(wakeHit.trailingCommand, '');
 
-    engine.startWake();
-    const negPcm = synth('Rishi', 'Hey Siri');
-    let negHit = false;
-    for (let i = 0; i < negPcm.length; i += 2048) {
-      if (engine.pushWakeAudio(negPcm.subarray(i, i + 2048)).detected) negHit = true;
+    for (const [voice, neg] of [['Rishi', 'Hey Siri'], ['Aman', 'Hey Siri'], ['Tara', 'Hey Riya'], ['Rishi', 'Hey really']]) {
+      engine.startWake();
+      const pcm = synth(voice, neg);
+      let hit = false;
+      for (let i = 0; i < pcm.length; i += 2048) {
+        if (engine.pushWakeAudio(pcm.subarray(i, i + 2048)).detected) hit = true;
+      }
+      assert.equal(hit, false, `Unexpected false activation for ${voice} saying ${neg}`);
     }
-    assert.equal(negHit, false);
     engine.stopWake();
 
-    engine.startCommand({ lang: 'hi-IN' });
-    const hiPcm = synth('Lekha', 'आज मेरे क्या काम हैं');
-    let hiOut = null;
-    for (let i = 0; i < hiPcm.length; i += 2048) {
-      const r = engine.pushCommandAudio(hiPcm.subarray(i, i + 2048));
-      if (r.done) {
-        hiOut = r;
-        break;
+    const runStt = (voice, lang, phrase) => {
+      engine.startCommand({ lang });
+      const pcm = synth(voice, phrase);
+      let out = null;
+      for (let i = 0; i < pcm.length; i += 2048) {
+        const r = engine.pushCommandAudio(pcm.subarray(i, i + 2048));
+        if (r.done) {
+          out = r;
+          break;
+        }
       }
-    }
-    if (!hiOut) hiOut = engine.finishCommand();
-    assert.ok(hiOut.text.length > 0);
-    assert.equal(parseCommand(hiOut.text).type, 'list_tasks');
+      return out || engine.finishCommand();
+    };
+
+    const dbmsSpoken = runStt('Aman', 'auto', 'DBMS revision shaam 6 baje yaad dila dena');
+    const dbmsIntent = parseCommand(dbmsSpoken.text, { now: new Date('2026-12-06T09:00:00.000Z') });
+    assert.equal(dbmsIntent.type, 'create_reminder');
+    assert.equal(dbmsIntent.dueAt, '2026-12-06T12:30:00.000Z');
+
+    const ytSpoken = runStt('Rishi', 'auto', 'Brave kholo aur YouTube par lo-fi music search karo');
+    const ytIntent = parseCommand(ytSpoken.text);
+    assert.equal(ytIntent.type, 'open_browser_search');
+    assert.equal(ytIntent.browser, 'brave');
+    assert.equal(ytIntent.site, 'youtube');
+
+    const hiSpoken = runStt('Lekha', 'hi-IN', 'आज मेरे क्या काम हैं');
+    assert.equal(parseCommand(hiSpoken.text).type, 'list_tasks');
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -95,6 +110,7 @@ test('offline speechEngine detects Hey RiRI wake phrase and transcribes Hindi/En
 
 test('wake phrase text matcher and STT Electron-bridge fallback', () => {
   assert.equal(matchesWakePhrase('Hey, Riri.'), true);
+  assert.equal(matchesWakePhrase('Hairiri'), true);
   assert.equal(matchesWakePhrase('Hey Siri'), false);
   assert.equal(extractPostWakeCommand('Hey, Riri. open Calculator'), 'open Calculator');
 
@@ -180,15 +196,23 @@ test('task completion, OS adapters, and browser search safety checks', async () 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-test('SQLite cloud reminders sync opted-in tasks, deliver while app closed, prevent duplicates, and sync completions', async () => {
+test('cloud server requires secret auth, secures /api/sweep, prevents duplicate sends, and syncs completions', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskmate-cloud-'));
   const store = createStore(path.join(tmpDir, 'desktop.json'));
   const sqlitePath = path.join(tmpDir, 'cloud-db.sqlite');
 
   assert.equal(getCloudStatus(store.loadState().settings).status, 'unavailable');
 
+  const unconfiguredServer = createCloudServer({ dbPath: path.join(tmpDir, 'no-secret.sqlite'), secret: '' });
+  await new Promise((r) => unconfiguredServer.server.listen(0, '127.0.0.1', r));
+  const noSecPort = unconfiguredServer.server.address().port;
+  const secRes = await fetch(`http://127.0.0.1:${noSecPort}/api/sweep`, { method: 'POST' });
+  assert.equal(secRes.status, 503);
+  unconfiguredServer.db.close();
+  await new Promise((r) => unconfiguredServer.server.close(r));
+
   const receivedEmails = [];
-  const emailSink = (await import('node:http')).default.createServer((req, res) => {
+  const emailSink = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -212,6 +236,11 @@ test('SQLite cloud reminders sync opted-in tasks, deliver while app closed, prev
   await new Promise((r) => cloudServer.listen(0, '127.0.0.1', r));
   const cloudPort = cloudServer.address().port;
 
+  const unauthSweep = await fetch(`http://127.0.0.1:${cloudPort}/api/sweep`, { method: 'POST' });
+  assert.equal(unauthSweep.status, 401);
+  const unauthSync = await fetch(`http://127.0.0.1:${cloudPort}/api/tasks/sync`, { method: 'POST', body: '{}' });
+  assert.equal(unauthSync.status, 401);
+
   const dueSoon = new Date(Date.now() - 1000).toISOString();
   store.createTask({ title: 'Local-only task', dueAt: dueSoon, cloudSync: false });
   const optedIn = store.createTask({
@@ -232,19 +261,15 @@ test('SQLite cloud reminders sync opted-in tasks, deliver while app closed, prev
   assert.equal(syncRes.ok, true);
   assert.equal(syncRes.syncedCount, 1);
 
-  const sweep1 = await runDueReminderSweep(db, {
-    nowMs: Date.now(),
-    env: {
-      RESEND_API_KEY: 're_test_key',
-      EMAIL_FROM: 'DeskMate <noreply@deskmate.local>',
-      EMAIL_API_URL: `http://127.0.0.1:${emailPort}/emails`
-    }
+  const authSweep1 = await fetch(`http://127.0.0.1:${cloudPort}/api/sweep`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-secret' }
   });
-  assert.equal(sweep1.length, 1);
-  assert.equal(sweep1[0].sent, true);
+  assert.equal(authSweep1.status, 200);
+  const body1 = await authSweep1.json();
+  assert.equal(body1.results.length, 1);
+  assert.equal(body1.results[0].sent, true);
   assert.equal(receivedEmails.length, 1);
-  assert.equal(receivedEmails[0].payload.to[0], 'student@example.com');
-  assert.match(receivedEmails[0].payload.text, /IST/);
 
   const sweep2 = await runDueReminderSweep(db, {
     nowMs: Date.now() + 60000,

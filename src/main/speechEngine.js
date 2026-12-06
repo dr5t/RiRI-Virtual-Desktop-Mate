@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const WAKE_REGEX = /\bhey[\s,]+(?:riri|ri-ri|ri\s+ri|reeree|ree-ree|reery|reary|reerie)\b/i;
+const WAKE_REGEX = /\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri)\b/i;
 
 function matchesWakePhrase(text) {
   return WAKE_REGEX.test(String(text || ''));
@@ -9,7 +9,7 @@ function matchesWakePhrase(text) {
 
 function extractPostWakeCommand(text) {
   const clean = String(text || '').trim();
-  const match = clean.match(/\bhey[\s,]+(?:riri|ri-ri|ri\s+ri|reeree|ree-ree|reery|reary|reerie)[,:\s]*(.*)$/i);
+  const match = clean.match(/\b(?:hey[\s,]+(?:riri|ri-ri|ri+\s*ri+|reeree|ree-ree|reery|reary|reerie)|hairiri|heyriri)[,:\s]*(.*)$/i);
   if (!match) return '';
   return match[1].replace(/^[.,!?।:\s]+|[.,!?।\s]+$/g, '').trim();
 }
@@ -59,19 +59,19 @@ function resolveModels(searchDirs) {
       return {
         modelsDir: root,
         vadPath: fs.existsSync(vadPath) ? vadPath : null,
-        wakeSpec: hasBase
+        wakeSpec: hasSmall
           ? {
-              name: 'whisper-base-int8 (EN)',
-              encoder: path.join(baseDir, 'base-encoder.int8.onnx'),
-              decoder: path.join(baseDir, 'base-decoder.int8.onnx'),
-              tokens: path.join(baseDir, 'base-tokens.txt')
+              name: 'whisper-small-int8 (EN)',
+              encoder: path.join(smallDir, 'small-encoder.int8.onnx'),
+              decoder: path.join(smallDir, 'small-decoder.int8.onnx'),
+              tokens: path.join(smallDir, 'small-tokens.txt')
             }
-          : hasSmall
+          : hasBase
             ? {
-                name: 'whisper-small-int8 (EN)',
-                encoder: path.join(smallDir, 'small-encoder.int8.onnx'),
-                decoder: path.join(smallDir, 'small-decoder.int8.onnx'),
-                tokens: path.join(smallDir, 'small-tokens.txt')
+                name: 'whisper-base-int8 (EN)',
+                encoder: path.join(baseDir, 'base-encoder.int8.onnx'),
+                decoder: path.join(baseDir, 'base-decoder.int8.onnx'),
+                tokens: path.join(baseDir, 'base-tokens.txt')
               }
             : null,
         sttSpec: hasSmall

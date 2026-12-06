@@ -144,18 +144,24 @@ function createSqliteCloudDb(dbPath) {
 
       const claimStmt = db.prepare('UPDATE tasks SET delivery_key = ? WHERE id = ? AND delivery_key IS NULL AND sent_at IS NULL AND completed = 0');
       const claimed = [];
-
-      for (const row of candidates) {
-        const dueMs = new Date(row.due_at).getTime();
-        if (Number.isNaN(dueMs) || dueMs > nowMs) continue;
-        const key = crypto.randomUUID();
-        const info = claimStmt.run(key, row.id);
-        if (info.changes === 1) {
-          claimed.push({
-            task: { ...rowToTask(row), deliveryKey: key },
-            recipient
-          });
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const row of candidates) {
+          const dueMs = new Date(row.due_at).getTime();
+          if (Number.isNaN(dueMs) || dueMs > nowMs) continue;
+          const key = crypto.randomUUID();
+          const info = claimStmt.run(key, row.id);
+          if (info.changes === 1) {
+            claimed.push({
+              task: { ...rowToTask(row), deliveryKey: key },
+              recipient
+            });
+          }
         }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
       }
       return claimed;
     },
@@ -364,6 +370,19 @@ async function runDueReminderSweep(db, deps = {}) {
   return results;
 }
 
+function isAuthorized(authHeader, secret) {
+  if (!secret || typeof authHeader !== 'string') return false;
+  const expected = `Bearer ${secret}`;
+  const a = Buffer.from(authHeader);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function isValidTaskId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
+}
+
 function createCloudServer({
   dbPath = path.join(__dirname, 'cloud-db.sqlite'),
   secret = process.env.DESKMATE_CLOUD_SECRET || '',
@@ -372,29 +391,35 @@ function createCloudServer({
   const db = createCloudDb(dbPath);
 
   const server = http.createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === '/health') {
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const pathname = reqUrl.pathname;
+
+    if (req.method === 'GET' && pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, timezone: IST_TIMEZONE }));
+      res.end(JSON.stringify({ ok: true, configured: Boolean(secret), timezone: IST_TIMEZONE }));
       return;
     }
 
-    if (secret) {
-      const auth = req.headers.authorization || '';
-      if (auth !== `Bearer ${secret}`) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unauthorized' }));
-        return;
-      }
+    if (!secret) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Server secret DESKMATE_CLOUD_SECRET is not configured.' }));
+      return;
     }
 
-    if (req.method === 'GET' && req.url === '/api/tasks') {
+    if (!isAuthorized(req.headers.authorization || '', secret)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/tasks') {
       const data = db.read();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ tasks: Object.values(data.tasks) }));
       return;
     }
 
-    if (req.method === 'POST' && req.url === '/api/tasks/sync') {
+    if (req.method === 'POST' && pathname === '/api/tasks/sync') {
       let body = '';
       req.on('data', (chunk) => {
         body += chunk;
@@ -403,7 +428,11 @@ function createCloudServer({
       req.on('end', () => {
         try {
           const parsed = JSON.parse(body || '{}');
-          const tasks = db.upsertSync(parsed);
+          if (parsed.tasks && !Array.isArray(parsed.tasks)) {
+            throw new Error('Invalid tasks array');
+          }
+          const cleanTasks = (parsed.tasks || []).filter((t) => t && isValidTaskId(t.id) && typeof t.title === 'string');
+          const tasks = db.upsertSync({ tasks: cleanTasks, recipient: parsed.recipient });
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, timezone: IST_TIMEZONE, tasks }));
         } catch {
@@ -414,16 +443,22 @@ function createCloudServer({
       return;
     }
 
-    if (req.method === 'POST' && req.url === '/api/sweep') {
+    if (req.method === 'POST' && pathname === '/api/sweep') {
       const results = await runDueReminderSweep(db, { env });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, results }));
       return;
     }
 
-    const completeMatch = req.method === 'POST' && req.url?.match(/^\/api\/tasks\/([^/]+)\/complete$/);
+    const completeMatch = req.method === 'POST' && pathname.match(/^\/api\/tasks\/([^/]+)\/complete$/);
     if (completeMatch) {
-      const task = db.markCompleted(decodeURIComponent(completeMatch[1]));
+      const id = decodeURIComponent(completeMatch[1]);
+      if (!isValidTaskId(id)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid task id' }));
+        return;
+      }
+      const task = db.markCompleted(id);
       res.writeHead(task ? 200 : 404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(task ? { ok: true, task } : { error: 'Not found' }));
       return;

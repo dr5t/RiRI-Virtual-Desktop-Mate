@@ -53,11 +53,13 @@ const DEVANAGARI_KEYWORD_MAP = [
   [/कैलकुलेटर/g, 'Calculator'],
   [/टर्मिनल/g, 'Terminal'],
   [/स्पॉटिफाई/g, 'Spotify'],
+  [/दीबिमस|दिब्यम्स|डीबीएमएस/g, 'DBMS'],
+  [/रीविजन|रेविजन/g, 'revision'],
   [/खोलो|ओपन करो/g, 'kholo'],
   [/सर्च करो|खोजो/g, 'search karo'],
   [/नोट्स|नोट/g, 'note'],
   [/सेव करो|लिखो/g, 'save karo'],
-  [/याद दिला देना|याद दिलाओ|रिमाइंडर/g, 'yaad dila dena'],
+  [/याद\s*दिल(?:ा\s*देना|डेना)|याद्दिल\s*देना|याद\s*दिलाओ|रिमाइंडर/g, 'yaad dila dena'],
   [/आज/g, 'aaj'],
   [/मेरे|मेरा/g, 'mere'],
   [/क्या/g, 'kya'],
@@ -65,11 +67,11 @@ const DEVANAGARI_KEYWORD_MAP = [
   [/पेंडिंग/g, 'pending'],
   [/बताओ|बता/g, 'bata'],
   [/हैं|है/g, 'hain'],
-  [/शाम/g, 'shaam'],
+  [/शाम|साम/g, 'shaam'],
   [/सुबह/g, 'subah'],
   [/दोपहर/g, 'dopahar'],
   [/रात/g, 'raat'],
-  [/बजे/g, 'baje'],
+  [/भाजे|बजे/g, 'baje'],
   [/मिनट/g, 'minute'],
   [/बाद/g, 'baad'],
   [/पर/g, 'par'],
@@ -89,6 +91,7 @@ function normalizeSpeechText(text) {
   }
   return out
     .replace(/^(?:hey\s+)?riri[,:\s]+/i, '')
+    .replace(/^(?:and\s+search\s+)?(brave|chrome|safari|edge|firefox)\s*k(?:h)?olo\b/i, '$1 kholo')
     .replace(/[.!?।]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -119,7 +122,7 @@ function extractBrowserClause(text, fallbackBrowser = 'default') {
   }
 
   const leadingHi = working.match(
-    /^(brave|chrome|google\s+chrome|safari|edge|microsoft\s+edge|firefox)\s+(?:kholo|open\s+karo)\s+(?:aur\s+)?(.+)$/i
+    /^(brave|chrome|google\s+chrome|safari|edge|microsoft\s+edge|firefox)\s+(?:kholo|open\s+karo)\s+(?:(?:aur|or)\s+)?(.+)$/i
   );
   if (leadingHi) {
     browser = normalizeBrowserName(leadingHi[1]);
@@ -329,7 +332,7 @@ export function parseCommand(rawText, options = {}) {
     }
   }
 
-  const { browser, text: withoutBrowser } = extractBrowserClause(normalized, preferredBrowser);
+  const { browser, text: withoutBrowser, explicitBrowser } = extractBrowserClause(normalized, preferredBrowser);
 
   if (/^play\s+music$/i.test(withoutBrowser) || /^music\s+(?:chalao|play\s+karo)$/i.test(withoutBrowser)) {
     return {
@@ -356,7 +359,9 @@ export function parseCommand(rawText, options = {}) {
     };
   }
 
-  const ytHiMatch = withoutBrowser.match(/^youtube\s+(?:par|pe)\s+(.+?)\s+search(?:\s+karo)?$/i);
+  const ytHiMatch = explicitBrowser
+    ? withoutBrowser.match(/^youtube\s+(?:par|pe|pa)\s+(.+?)(?:\s+search(?:\s+(?:karo|kuro))?)?$/i)
+    : withoutBrowser.match(/^youtube\s+(?:par|pe|pa)\s+(.+?)\s+search(?:\s+(?:karo|kuro))?$/i);
   if (ytHiMatch && ytHiMatch[1].trim()) {
     return {
       type: 'open_browser_search',
