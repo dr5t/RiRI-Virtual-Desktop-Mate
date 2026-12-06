@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('deskmateAPI', {
   clearNotes: () => ipcRenderer.invoke('deskmate:clear-notes'),
   createTask: (payload) => ipcRenderer.invoke('deskmate:create-task', payload),
   toggleTask: (id) => ipcRenderer.invoke('deskmate:toggle-task', id),
+  setTaskCloudSync: (id, payload) => ipcRenderer.invoke('deskmate:set-task-cloud', id, payload),
   deleteTask: (id) => ipcRenderer.invoke('deskmate:delete-task', id),
   markTaskReminded: (id) => ipcRenderer.invoke('deskmate:mark-task-reminded', id),
   saveSettings: (settings) => ipcRenderer.invoke('deskmate:save-settings', settings),
@@ -21,11 +22,19 @@ contextBridge.exposeInMainWorld('deskmateAPI', {
   checkMicPermission: () => ipcRenderer.invoke('deskmate:check-mic-permission'),
   setStartOnLogin: (enabled) => ipcRenderer.invoke('deskmate:set-login-item', Boolean(enabled)),
   getSystemStatus: () => ipcRenderer.invoke('deskmate:get-system-status'),
+  syncCloudReminders: () => ipcRenderer.invoke('deskmate:sync-cloud'),
+  getCloudStatus: () => ipcRenderer.invoke('deskmate:get-cloud-status'),
   showWindow: () => ipcRenderer.invoke('deskmate:show-window'),
   onTrayAction: (handler) => {
     if (typeof handler !== 'function') return () => {};
     const listener = (_event, payload) => handler(payload);
     ipcRenderer.on('deskmate:tray-action', listener);
     return () => ipcRenderer.removeListener('deskmate:tray-action', listener);
+  },
+  onPowerEvent: (handler) => {
+    if (typeof handler !== 'function') return () => {};
+    const listener = (_event, payload) => handler(payload);
+    ipcRenderer.on('deskmate:power-event', listener);
+    return () => ipcRenderer.removeListener('deskmate:power-event', listener);
   }
 });

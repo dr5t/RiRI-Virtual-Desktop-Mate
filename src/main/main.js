@@ -9,11 +9,13 @@ const {
   Menu,
   nativeImage,
   Notification,
+  powerMonitor,
   shell,
   systemPreferences,
   Tray
 } = require('electron');
 const { createStore } = require('./store');
+const { getCloudStatus, syncCloudReminders } = require('./cloudSync');
 const {
   getPlatformAdapter,
   openBrowserSearch,
@@ -40,7 +42,11 @@ function getLinuxAutostartPath() {
 function applyStartOnLogin(enabled) {
   const flag = Boolean(enabled);
   if (process.platform === 'darwin' || process.platform === 'win32') {
-    app.setLoginItemSettings({ openAtLogin: flag, openAsHidden: false });
+    app.setLoginItemSettings({
+      openAtLogin: flag,
+      openAsHidden: true,
+      args: ['--launched-at-login']
+    });
     const actual = app.getLoginItemSettings().openAtLogin;
     return { supported: true, enabled: actual };
   }
@@ -52,7 +58,7 @@ function applyStartOnLogin(enabled) {
         '[Desktop Entry]',
         'Type=Application',
         'Name=DeskMate',
-        `Exec=${process.execPath}`,
+        `Exec=${process.execPath} --launched-at-login`,
         'Hidden=false',
         'NoDisplay=false',
         'X-GNOME-Autostart-enabled=true'
@@ -76,9 +82,23 @@ function readLoginSetting() {
   return { supported: false, enabled: false };
 }
 
+function launchedHiddenAtLogin() {
+  if (process.argv.includes('--launched-at-login')) return true;
+  if (process.platform === 'darwin' && typeof app.getLoginItemSettings === 'function') {
+    const info = app.getLoginItemSettings();
+    return Boolean(info.wasOpenedAtLogin || info.wasOpenedAsHidden);
+  }
+  return false;
+}
+
 function sendTrayAction(action) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send('deskmate:tray-action', action);
+}
+
+function sendPowerEvent(status) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('deskmate:power-event', { status });
 }
 
 function refreshTrayMenu() {
@@ -91,7 +111,7 @@ function refreshTrayMenu() {
       label: visible ? 'Hide DeskMate to Tray' : 'Show DeskMate',
       click: () => {
         if (!mainWindow || mainWindow.isDestroyed()) {
-          createWindow();
+          createWindow({ show: true });
           return;
         }
         if (mainWindow.isVisible()) mainWindow.hide();
@@ -122,7 +142,7 @@ function refreshTrayMenu() {
       click: () => sendTrayAction({ type: 'toggle-spoken' })
     },
     {
-      label: 'Start on Login',
+      label: 'Start with Computer (Tray)',
       type: 'checkbox',
       checked: Boolean(current.startOnLogin),
       click: () => {
@@ -156,7 +176,7 @@ function createTray() {
   tray = new Tray(image);
   tray.setToolTip('DeskMate — Voice Desk');
   tray.on('double-click', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow({ show: true });
     else {
       mainWindow.show();
       mainWindow.focus();
@@ -189,14 +209,31 @@ function registerHandlers() {
     return store.clearNotes();
   });
 
-  ipcMain.handle('deskmate:create-task', (event, payload) => {
+  ipcMain.handle('deskmate:create-task', async (event, payload) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.createTask(payload);
+    const res = store.createTask(payload);
+    if (res.task.cloudSync && store.loadState().settings.cloudEnabled) {
+      await syncCloudReminders(store);
+    }
+    return { task: res.task, tasks: store.loadState().tasks };
   });
 
-  ipcMain.handle('deskmate:toggle-task', (event, id) => {
+  ipcMain.handle('deskmate:toggle-task', async (event, id) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
-    return store.toggleTask(id);
+    const res = store.toggleTask(id);
+    if (res.task.cloudSync && store.loadState().settings.cloudEnabled) {
+      await syncCloudReminders(store);
+    }
+    return { task: res.task, tasks: store.loadState().tasks };
+  });
+
+  ipcMain.handle('deskmate:set-task-cloud', async (event, id, payload) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    const res = store.setTaskCloudSync(id, payload);
+    if (store.loadState().settings.cloudEnabled) {
+      await syncCloudReminders(store);
+    }
+    return { task: res.task, tasks: store.loadState().tasks };
   });
 
   ipcMain.handle('deskmate:delete-task', (event, id) => {
@@ -299,6 +336,16 @@ function registerHandlers() {
     };
   });
 
+  ipcMain.handle('deskmate:sync-cloud', async (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return syncCloudReminders(store);
+  });
+
+  ipcMain.handle('deskmate:get-cloud-status', (event) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
+    return getCloudStatus(store.loadState().settings);
+  });
+
   ipcMain.handle('deskmate:show-window', (event) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender.');
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -311,12 +358,13 @@ function registerHandlers() {
   });
 }
 
-function createWindow() {
+function createWindow({ show = true } = {}) {
   mainWindow = new BrowserWindow({
-    width: 1160,
-    height: 800,
+    show,
+    width: 1120,
+    height: 760,
     minWidth: 720,
-    minHeight: 580,
+    minHeight: 560,
     backgroundColor: '#F4EFE4',
     title: 'DeskMate — Voice Desk',
     webPreferences: {
@@ -356,10 +404,13 @@ app.whenReady().then(() => {
   store = createStore(path.join(app.getPath('userData'), 'deskmate-data.json'));
   registerHandlers();
   createTray();
-  createWindow();
+  createWindow({ show: !launchedHiddenAtLogin() });
+
+  powerMonitor.on('suspend', () => sendPowerEvent('suspend'));
+  powerMonitor.on('resume', () => sendPowerEvent('resume'));
 
   app.on('activate', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow({ show: true });
     else {
       mainWindow.show();
       mainWindow.focus();

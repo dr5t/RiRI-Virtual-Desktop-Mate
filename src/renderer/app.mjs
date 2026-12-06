@@ -4,6 +4,7 @@ import {
   startListening,
   speakResponse,
   speakAndWait,
+  getSpeechVoiceCapabilities,
   playListeningCue,
   createWakeWordController,
   proposeIntentWithLLM,
@@ -19,12 +20,16 @@ import {
   createReminder,
   listTasks,
   completeTask,
+  setTaskCloudSync,
   deleteTask,
   saveSettings,
   updateCommandHistory,
   clearHistory,
+  syncCloudReminders,
+  getCloudStatus,
   parseDueTime,
-  formatDueTime
+  formatDueTime,
+  formatClockIST
 } from './assistant.mjs';
 
 const state = {
@@ -34,21 +39,30 @@ const state = {
   browsers: [],
   apps: [],
   system: { platform: 'darwin', trayActive: true, loginSupported: true, openAtLogin: false },
+  cloudStatus: { configured: false, status: 'unavailable', message: 'Cloud fallback unavailable (not configured).' },
   settings: {
     spokenReplies: true,
     preferredBrowser: 'default',
+    speechLang: 'auto',
     handsFreeWake: false,
     micMuted: false,
     startOnLogin: false,
     llmEnabled: false,
     llmEndpoint: 'http://127.0.0.1:11434/api/generate',
-    llmModel: 'llama3.2:3b'
+    llmModel: 'llama3.2:3b',
+    cloudEnabled: false,
+    cloudEndpoint: '',
+    cloudToken: '',
+    cloudEmail: '',
+    cloudWhatsapp: '',
+    cloudWhatsappOptIn: false
   },
   activeView: 'desk',
   taskFilter: 'all',
   listeningSession: null,
   fallbackSearch: null,
   pendingConfirmation: null,
+  dueHighlightIds: new Set(),
   wakePaused: false,
   sessionStartMs: Date.now()
 };
@@ -86,10 +100,13 @@ const els = {
   fallbackBrowserBtn: document.getElementById('fallback-browser-btn'),
   commandForm: document.getElementById('command-form'),
   commandInput: document.getElementById('command-input'),
+  speechLangSelect: document.getElementById('speech-lang-select'),
   browserPills: document.getElementById('browser-pills'),
   exampleChips: document.getElementById('example-chips'),
-  workspaceGrid: document.getElementById('workspace-grid'),
   tasksPanel: document.getElementById('tasks-panel'),
+  tasksPanelTitle: document.getElementById('tasks-panel-title'),
+  cloudInlineStatus: document.getElementById('cloud-inline-status'),
+  taskFilterGroup: document.getElementById('task-filter-group'),
   notesPanel: document.getElementById('notes-panel'),
   historyPanel: document.getElementById('history-panel'),
   setupPanel: document.getElementById('setup-panel'),
@@ -97,7 +114,18 @@ const els = {
   loginToggle: document.getElementById('login-toggle'),
   loginStateLabel: document.getElementById('login-state-label'),
   loginStatusHint: document.getElementById('login-status-hint'),
+  hindiVoiceStatus: document.getElementById('hindi-voice-status'),
   trayBadge: document.getElementById('tray-badge'),
+  cloudSetupStatus: document.getElementById('cloud-setup-status'),
+  cloudForm: document.getElementById('cloud-form'),
+  cloudToggle: document.getElementById('cloud-toggle'),
+  cloudStateLabel: document.getElementById('cloud-state-label'),
+  cloudEndpointInput: document.getElementById('cloud-endpoint-input'),
+  cloudTokenInput: document.getElementById('cloud-token-input'),
+  cloudEmailInput: document.getElementById('cloud-email-input'),
+  cloudWaInput: document.getElementById('cloud-wa-input'),
+  cloudWaOptin: document.getElementById('cloud-wa-optin'),
+  cloudSyncBtn: document.getElementById('cloud-sync-btn'),
   llmForm: document.getElementById('llm-form'),
   llmToggle: document.getElementById('llm-toggle'),
   llmStateLabel: document.getElementById('llm-state-label'),
@@ -108,6 +136,7 @@ const els = {
   taskForm: document.getElementById('task-form'),
   taskTitleInput: document.getElementById('task-title-input'),
   taskTimeInput: document.getElementById('task-time-input'),
+  taskCloudInput: document.getElementById('task-cloud-input'),
   tasksList: document.getElementById('tasks-list'),
   tasksEmpty: document.getElementById('tasks-empty'),
   noteForm: document.getElementById('note-form'),
@@ -143,17 +172,9 @@ const wakeController = createWakeWordController({
 });
 
 function updateClock() {
-  const now = new Date();
-  els.liveClock.textContent = now.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  });
-  els.liveDate.textContent = now.toLocaleDateString([], {
-    weekday: 'short',
-    month: 'short',
-    day: '2-digit'
-  });
+  const ist = formatClockIST(new Date());
+  els.liveClock.textContent = ist.time;
+  els.liveDate.textContent = `${ist.date} IST`;
 }
 
 function setMode(mode) {
@@ -213,11 +234,12 @@ function setStatus(message, { ok = true, fallbackSearch = null, pendingConfirmat
   else setMode('ready');
 }
 
-function speakIfEnabled(text) {
+function speakIfEnabled(text, lang = 'auto') {
   if (!state.settings.spokenReplies || state.settings.micMuted || !text) return;
-  speakResponse(text, {
+  const result = speakResponse(text, {
     enabled: state.settings.spokenReplies,
     muted: state.settings.micMuted,
+    lang,
     onStart: () => {
       if (!state.listeningSession && !els.consoleModePill.classList.contains('is-error')) {
         setMode('speaking');
@@ -229,6 +251,20 @@ function speakIfEnabled(text) {
       }
     }
   });
+  if (result.fallbackReason) {
+    els.hindiVoiceStatus.textContent = result.fallbackReason;
+  }
+}
+
+function renderVoiceCapabilities() {
+  const caps = getSpeechVoiceCapabilities();
+  if (!caps.available) {
+    els.hindiVoiceStatus.textContent = 'Speech synthesis is unavailable in this runtime.';
+    return;
+  }
+  els.hindiVoiceStatus.textContent = caps.hindiVoiceAvailable
+    ? `Hindi system voice ready: ${caps.hindiVoiceName}.`
+    : 'No Hindi system voice installed; Hindi replies fall back to default voice.';
 }
 
 function renderSettings() {
@@ -237,14 +273,31 @@ function renderSettings() {
   els.spokenToggle.setAttribute('aria-checked', String(spokenOn));
   els.spokenState.textContent = spokenOn ? 'ON' : 'OFF';
 
+  els.speechLangSelect.value = state.settings.speechLang || 'auto';
+
   const loginOn = Boolean(state.settings.startOnLogin);
   els.loginToggle.classList.toggle('is-on', loginOn);
   els.loginToggle.setAttribute('aria-checked', String(loginOn));
   els.loginStateLabel.textContent = loginOn ? 'ON' : 'OFF';
   els.loginToggle.disabled = !state.system.loginSupported;
   if (!state.system.loginSupported) {
-    els.loginStatusHint.textContent = 'Start on login is not supported on this platform.';
+    els.loginStatusHint.textContent = 'Start with computer is not supported on this OS.';
   }
+
+  const cloudOn = Boolean(state.settings.cloudEnabled);
+  els.cloudToggle.classList.toggle('is-on', cloudOn);
+  els.cloudToggle.setAttribute('aria-checked', String(cloudOn));
+  els.cloudStateLabel.textContent = cloudOn ? 'ON' : 'OFF';
+  els.cloudEndpointInput.value = state.settings.cloudEndpoint || '';
+  els.cloudTokenInput.value = state.settings.cloudToken || '';
+  els.cloudEmailInput.value = state.settings.cloudEmail || '';
+  els.cloudWaInput.value = state.settings.cloudWhatsapp || '';
+  els.cloudWaOptin.checked = Boolean(state.settings.cloudWhatsappOptIn);
+
+  els.cloudInlineStatus.textContent = state.cloudStatus.configured ? 'Configured' : 'Unavailable';
+  els.cloudSetupStatus.textContent = state.cloudStatus.configured
+    ? `Cloud sync ready (${state.cloudStatus.endpoint}). Only tasks you mark as Cloud will sync.`
+    : state.cloudStatus.message;
 
   const llmOn = Boolean(state.settings.llmEnabled);
   els.llmToggle.classList.toggle('is-on', llmOn);
@@ -291,11 +344,8 @@ function renderBrowsers() {
       try {
         state.settings = await saveSettings({ preferredBrowser: browser.id });
         renderBrowsers();
-        if (browser.available) {
-          setStatus(`Preferred browser set to ${browser.label}.`, { ok: true });
-        } else {
-          setStatus(`${browser.label} is not installed here. Searches using it will offer Default Browser fallback.`, { ok: false });
-        }
+        if (browser.available) setStatus(`Preferred browser set to ${browser.label}.`, { ok: true });
+        else setStatus(`${browser.label} is not installed here. Searches using it offer Default Browser fallback.`, { ok: false });
       } catch (err) {
         setStatus(err.message, { ok: false });
       }
@@ -333,9 +383,14 @@ function renderCounts() {
 
 function renderTasks() {
   const nowMs = Date.now();
+  const isDeskView = state.activeView === 'desk';
+  const effectiveFilter = isDeskView ? 'pending' : state.taskFilter;
+  els.tasksPanelTitle.textContent = isDeskView ? 'Today’s Pending Tasks' : 'All Tasks & Reminders';
+  els.taskFilterGroup.hidden = isDeskView;
+
   const filtered = state.tasks.filter((task) => {
-    if (state.taskFilter === 'pending') return !task.completed;
-    if (state.taskFilter === 'done') return task.completed;
+    if (effectiveFilter === 'pending') return !task.completed;
+    if (effectiveFilter === 'done') return task.completed;
     return true;
   });
 
@@ -344,13 +399,15 @@ function renderTasks() {
   if (filtered.length === 0) {
     els.tasksEmpty.textContent =
       state.tasks.length === 0
-        ? 'No tasks on Today’s board yet. Add one above or say “Remind me to finish DBMS at 6:30 PM.”'
-        : `No ${state.taskFilter} tasks right now.`;
+        ? 'No pending tasks today. Add one above or try “RiRI, DBMS revision shaam 6 baje yaad dila dena.”'
+        : isDeskView
+          ? 'All tasks are completed! Open the Tasks tab to review completed items.'
+          : `No ${effectiveFilter} tasks right now.`;
   }
 
   for (const task of filtered) {
     const li = document.createElement('li');
-    li.className = `item-row${task.completed ? ' is-done' : ''}`;
+    li.className = `item-row${task.completed ? ' is-done' : ''}${state.dueHighlightIds.has(task.id) ? ' is-due-flash' : ''}`;
 
     const main = document.createElement('div');
     main.className = 'task-main';
@@ -364,6 +421,7 @@ function renderTasks() {
       try {
         const result = await completeTask(task.id);
         state.tasks = result.tasks;
+        state.dueHighlightIds.delete(task.id);
         renderTasks();
         renderCounts();
         setStatus(`${result.task.completed ? 'Completed' : 'Reopened'} task: "${result.task.title}".`, { ok: true });
@@ -388,11 +446,44 @@ function renderTasks() {
       const dueMs = new Date(task.dueAt).getTime();
       const isDue = !task.completed && dueMs <= nowMs;
       if (isDue) dueBadge.classList.add('is-due');
-      dueBadge.textContent = isDue ? `Due (${formatDueTime(task.dueAt)})` : `Due ${formatDueTime(task.dueAt)}`;
+      dueBadge.textContent = isDue ? `Due (${formatDueTime(task.dueAt)} IST)` : `${formatDueTime(task.dueAt)} IST`;
     } else {
-      dueBadge.textContent = 'Today';
+      dueBadge.textContent = 'Today (IST)';
     }
     meta.appendChild(dueBadge);
+
+    const cloudBtn = document.createElement('button');
+    cloudBtn.type = 'button';
+    cloudBtn.className = `cloud-pill${task.cloudSync ? ' is-synced' : ''}`;
+    if (task.cloudSentAt) {
+      cloudBtn.textContent = 'Cloud Sent';
+    } else if (task.cloudSync) {
+      cloudBtn.textContent = state.cloudStatus.configured ? 'Cloud Synced' : 'Cloud (Unavailable)';
+    } else {
+      cloudBtn.textContent = 'Local Only';
+    }
+    cloudBtn.title = 'Toggle explicit cloud delivery opt-in for when PC is off';
+    cloudBtn.addEventListener('click', async () => {
+      try {
+        const nextOptIn = !task.cloudSync;
+        const result = await setTaskCloudSync(task.id, {
+          cloudSync: nextOptIn,
+          email: Boolean(state.settings.cloudEmail),
+          whatsapp: Boolean(state.settings.cloudWhatsappOptIn && state.settings.cloudWhatsapp)
+        });
+        state.tasks = result.tasks;
+        renderTasks();
+        if (nextOptIn && !state.cloudStatus.configured) {
+          setStatus('Marked task for cloud delivery, but cloud fallback is currently unavailable (configure in Setup).', { ok: false });
+        } else {
+          setStatus(nextOptIn ? `Enabled cloud reminder sync for "${task.title}".` : `Switched "${task.title}" to local-only.`, { ok: true });
+        }
+      } catch (err) {
+        setStatus(err.message, { ok: false });
+      }
+    });
+    meta.appendChild(cloudBtn);
+
     content.append(titleEl, meta);
     main.append(checkbox, content);
 
@@ -433,13 +524,14 @@ function renderNotes() {
 
     const meta = document.createElement('div');
     meta.className = 'item-meta';
-    const stamp = new Date(note.createdAt).toLocaleString([], {
+    const stamp = new Date(note.createdAt).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
       month: 'short',
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit'
     });
-    meta.textContent = `Saved ${stamp}`;
+    meta.textContent = `Saved ${stamp} IST`;
 
     content.append(body, meta);
 
@@ -490,10 +582,7 @@ function renderHistory() {
 
     const time = document.createElement('span');
     time.className = 'log-time';
-    time.textContent = new Date(entry.timestamp).toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit'
-    });
+    time.textContent = `${formatDueTime(entry.timestamp)} IST`;
 
     li.append(badge, detail, time);
     els.historyList.appendChild(li);
@@ -505,11 +594,11 @@ function applyView(view) {
   for (const tab of els.navTabs) {
     tab.classList.toggle('is-active', tab.dataset.view === view);
   }
-  els.workspaceGrid.classList.toggle('single-focus', view !== 'desk');
   els.tasksPanel.hidden = view !== 'desk' && view !== 'tasks';
-  els.notesPanel.hidden = view !== 'desk' && view !== 'notes';
-  els.historyPanel.hidden = view !== 'desk' && view !== 'history';
+  els.notesPanel.hidden = view !== 'notes';
+  els.historyPanel.hidden = view !== 'history';
   els.setupPanel.hidden = view !== 'setup';
+  renderTasks();
 }
 
 async function runIntent(intent, rawLabel, confirmed = false) {
@@ -521,13 +610,14 @@ async function runIntent(intent, rawLabel, confirmed = false) {
     clearNotes,
     clearHistory,
     createReminder,
+    completeTask,
     listTasks: async () => listTasks(),
     confirmed
   });
 
   if (outcome.pendingConfirmation) {
     setStatus(outcome.message, { ok: true, pendingConfirmation: outcome.confirmIntent });
-    speakIfEnabled(outcome.message);
+    speakIfEnabled(outcome.message, outcome.replyLang);
     return;
   }
 
@@ -568,7 +658,7 @@ async function runIntent(intent, rawLabel, confirmed = false) {
   renderCounts();
 
   if (outcome.ok && outcome.speakText) {
-    speakIfEnabled(outcome.speakText);
+    speakIfEnabled(outcome.speakText, outcome.replyLang);
   }
 }
 
@@ -616,10 +706,11 @@ async function captureSingleSpokenCommand() {
 
   state.listeningSession = startListening({
     muted: state.settings.micMuted,
+    lang: state.settings.speechLang || 'auto',
     onListeningChange: (listening) => {
       if (listening) {
         setMode('listening');
-        els.lastTranscript.textContent = 'Listening for one command...';
+        els.lastTranscript.textContent = 'Listening until natural pause...';
       } else {
         state.listeningSession = null;
       }
@@ -655,22 +746,19 @@ async function triggerWakeActivation(trailingCommand = '') {
   els.lastTranscript.textContent = 'Wake phrase “Hey RiRI” activated.';
   setStatus('Hmm, what’s on today?', { ok: true });
 
+  await speakAndWait("Hmm, what's on today?", {
+    enabled: state.settings.spokenReplies,
+    muted: state.settings.micMuted,
+    lang: 'en',
+    onStart: () => setMode('speaking')
+  });
+
   if (trailingCommand) {
-    await speakAndWait("Hmm, what's on today?", {
-      enabled: state.settings.spokenReplies,
-      muted: state.settings.micMuted,
-      onStart: () => setMode('speaking')
-    });
     await runTextCommand(trailingCommand);
     await wakeController.resumeAfterCommand();
     return;
   }
 
-  await speakAndWait("Hmm, what's on today?", {
-    enabled: state.settings.spokenReplies,
-    muted: state.settings.micMuted,
-    onStart: () => setMode('speaking')
-  });
   await captureSingleSpokenCommand();
 }
 
@@ -691,7 +779,7 @@ async function toggleSpokenReplies() {
   renderSettings();
   if (!next && window.speechSynthesis) window.speechSynthesis.cancel();
   setStatus(`Spoken replies turned ${next ? 'ON' : 'OFF'}.`, { ok: true });
-  if (next) speakIfEnabled('Spoken replies enabled.');
+  if (next) speakIfEnabled('Spoken replies enabled.', 'en');
 }
 
 async function toggleWakeListening() {
@@ -701,7 +789,7 @@ async function toggleWakeListening() {
   renderWakeControls();
   await wakeController.setEnabled(next);
   if (next && wakeController.getState().status === 'listening-wake') {
-    setStatus('Hands-free wake "Hey RiRI" is listening locally (audio never saved).', { ok: true });
+    setStatus('Hands-free wake "Hey RiRI" is listening locally while awake.', { ok: true });
   } else if (!next) {
     setStatus('Hands-free wake listening turned OFF.', { ok: true });
   }
@@ -732,10 +820,16 @@ async function checkDueReminders() {
 
     task.reminded = true;
     changed = true;
+    state.dueHighlightIds.add(task.id);
+    setTimeout(() => {
+      state.dueHighlightIds.delete(task.id);
+      renderTasks();
+    }, 3000);
+
     if (window.deskmateAPI?.markTaskReminded) {
       await window.deskmateAPI.markTaskReminded(task.id);
     }
-    const alertText = `Reminder due: ${task.title}`;
+    const alertText = `Reminder due (${formatDueTime(task.dueAt)} IST): ${task.title}`;
     setStatus(alertText, { ok: true });
     if (window.deskmateAPI?.showNotification) {
       await window.deskmateAPI.showNotification({ title: 'DeskMate Reminder', body: task.title });
@@ -764,6 +858,11 @@ function bindEvents() {
 
   els.testWakeBtn.addEventListener('click', async () => {
     await triggerWakeActivation();
+  });
+
+  els.speechLangSelect.addEventListener('change', async () => {
+    state.settings = await saveSettings({ speechLang: els.speechLangSelect.value });
+    setStatus(`Speech input language set to ${els.speechLangSelect.value}.`, { ok: true });
   });
 
   els.helpToggle.addEventListener('click', () => {
@@ -805,7 +904,7 @@ function bindEvents() {
     if (result.ok) {
       const msg = `Opened ${req.site === 'youtube' ? 'YouTube' : 'web'} search for "${req.query}" in Default Browser.`;
       setStatus(msg, { ok: true });
-      speakIfEnabled(msg);
+      speakIfEnabled(msg, 'en');
     } else {
       setStatus(result.error, { ok: false });
     }
@@ -838,23 +937,34 @@ function bindEvents() {
     if (rawTime) {
       dueAt = parseDueTime(rawTime, new Date());
       if (!dueAt) {
-        setStatus(`Could not parse time "${rawTime}". Use formats like "6:30 PM", "18:30", or "in 15 min".`, { ok: false });
+        setStatus(`Could not parse time "${rawTime}". Try "shaam 6 baje", "6:30 PM", or "in 15 min".`, { ok: false });
         els.taskTimeInput.focus();
         return;
       }
     }
 
+    const cloudSync = Boolean(els.taskCloudInput.checked);
     try {
-      const result = await createReminder({ title, dueAt });
+      const result = await createReminder({
+        title,
+        dueAt,
+        cloudSync,
+        cloudChannels: {
+          email: Boolean(state.settings.cloudEmail),
+          whatsapp: Boolean(state.settings.cloudWhatsappOptIn && state.settings.cloudWhatsapp)
+        }
+      });
       state.tasks = result.tasks;
       els.taskTitleInput.value = '';
       els.taskTimeInput.value = '';
+      els.taskCloudInput.checked = false;
       renderTasks();
       renderCounts();
-      const when = dueAt ? ` for ${formatDueTime(dueAt)}` : '';
-      const msg = `Added task "${result.task.title}"${when}.`;
+      const when = dueAt ? ` for ${formatDueTime(dueAt)} IST` : '';
+      const cloudNote = cloudSync && !state.cloudStatus.configured ? ' (Cloud unavailable; saved locally)' : '';
+      const msg = `Added task "${result.task.title}"${when}${cloudNote}.`;
       setStatus(msg, { ok: true });
-      speakIfEnabled(msg);
+      speakIfEnabled(msg, 'en');
     } catch (err) {
       setStatus(err.message, { ok: false });
     }
@@ -872,7 +982,7 @@ function bindEvents() {
       renderCounts();
       const msg = 'Note saved locally.';
       setStatus(msg, { ok: true });
-      speakIfEnabled(msg);
+      speakIfEnabled(msg, 'en');
     } catch (err) {
       setStatus(err.message, { ok: false });
     }
@@ -893,10 +1003,53 @@ function bindEvents() {
     renderSettings();
     setStatus(
       res.supported
-        ? `Start on login ${res.enabled ? 'enabled' : 'disabled'}.`
-        : 'Start on login is not supported on this OS.',
+        ? `Start with computer ${res.enabled ? 'enabled (launches to tray)' : 'disabled'}.`
+        : 'Start with computer is not supported on this OS.',
       { ok: res.supported }
     );
+  });
+
+  els.cloudToggle.addEventListener('click', async () => {
+    state.settings = await saveSettings({ cloudEnabled: !state.settings.cloudEnabled });
+    state.cloudStatus = await getCloudStatus();
+    renderSettings();
+    renderTasks();
+    setStatus(
+      state.cloudStatus.configured
+        ? 'Cloud reminder sync enabled.'
+        : state.cloudStatus.message,
+      { ok: true }
+    );
+  });
+
+  els.cloudForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    state.settings = await saveSettings({
+      cloudEndpoint: els.cloudEndpointInput.value,
+      cloudToken: els.cloudTokenInput.value,
+      cloudEmail: els.cloudEmailInput.value,
+      cloudWhatsapp: els.cloudWaInput.value,
+      cloudWhatsappOptIn: els.cloudWaOptin.checked
+    });
+    state.cloudStatus = await getCloudStatus();
+    renderSettings();
+    renderTasks();
+    setStatus(
+      state.cloudStatus.configured
+        ? 'Saved cloud reminder settings.'
+        : 'Saved settings. Cloud fallback stays unavailable until enabled with a valid endpoint.',
+      { ok: true }
+    );
+  });
+
+  els.cloudSyncBtn.addEventListener('click', async () => {
+    const res = await syncCloudReminders();
+    if (res.tasks) {
+      state.tasks = res.tasks;
+      renderTasks();
+      renderCounts();
+    }
+    setStatus(res.message, { ok: res.ok });
   });
 
   els.llmToggle.addEventListener('click', async () => {
@@ -927,6 +1080,13 @@ function bindEvents() {
       }
     });
   }
+
+  if (window.deskmateAPI?.onPowerEvent) {
+    window.deskmateAPI.onPowerEvent(async ({ status }) => {
+      if (status === 'suspend') await wakeController.setSleeping(true);
+      if (status === 'resume') await wakeController.setSleeping(false);
+    });
+  }
 }
 
 async function init() {
@@ -937,11 +1097,12 @@ async function init() {
   bindEvents();
 
   if (window.deskmateAPI) {
-    const [loaded, browsers, apps, sys] = await Promise.all([
+    const [loaded, browsers, apps, sys, cloud] = await Promise.all([
       window.deskmateAPI.loadState(),
       getAvailableBrowsers(),
       getAvailableApps(),
-      window.deskmateAPI.getSystemStatus()
+      window.deskmateAPI.getSystemStatus(),
+      getCloudStatus()
     ]);
     state.notes = loaded.notes || [];
     state.tasks = loaded.tasks || [];
@@ -950,15 +1111,21 @@ async function init() {
     state.browsers = browsers;
     state.apps = apps;
     state.system = sys;
+    state.cloudStatus = cloud;
   } else {
     state.browsers = await getAvailableBrowsers();
   }
 
   const osLabels = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
   const osLabel = osLabels[state.system.platform] || state.system.platform;
-  els.platformTag.textContent = `${osLabel.toUpperCase()} CONSOLE // NO RAW AUDIO SAVED`;
+  els.platformTag.textContent = `${osLabel.toUpperCase()} CONSOLE // NO AUDIO SAVED`;
   els.setupOsTag.textContent = osLabel;
-  els.trayBadge.textContent = state.system.trayActive ? 'ACTIVE' : 'OFF';
+  els.trayBadge.textContent = state.system.trayActive ? 'TRAY ON' : 'TRAY OFF';
+
+  renderVoiceCapabilities();
+  if (typeof window !== 'undefined' && window.speechSynthesis && 'onvoiceschanged' in window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = renderVoiceCapabilities;
+  }
 
   renderSettings();
   renderWakeControls();
@@ -970,12 +1137,8 @@ async function init() {
   renderCounts();
   applyView('desk');
 
-  if (state.settings.micMuted) {
-    await wakeController.setMuted(true);
-  }
-  if (state.settings.handsFreeWake) {
-    await wakeController.setEnabled(true);
-  }
+  if (state.settings.micMuted) await wakeController.setMuted(true);
+  if (state.settings.handsFreeWake) await wakeController.setEnabled(true);
 }
 
 init();

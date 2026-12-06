@@ -20,6 +20,7 @@ export function createWakeWordController({
   let enabled = false;
   let paused = false;
   let muted = false;
+  let sleeping = false;
   let status = 'off';
   let stream = null;
   let audioCtx = null;
@@ -29,7 +30,7 @@ export function createWakeWordController({
 
   function emitState(nextStatus, detail = '') {
     status = nextStatus;
-    if (onStateChange) onStateChange({ status, detail, enabled, paused, muted });
+    if (onStateChange) onStateChange({ status, detail, enabled, paused, muted, sleeping });
   }
 
   function stopAudioMonitor() {
@@ -102,15 +103,15 @@ export function createWakeWordController({
       typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
     if (!RecognitionCtor) {
       stopAll();
-      emitState('unsupported', 'Local wake-word speech engine is not supported in this Electron build. Use Push to Talk, Test "Hey RiRI" Cue, or typed commands.');
+      emitState('unsupported', 'Wake engine unavailable in this Electron build. Use Push to Talk or typed commands.');
       return;
     }
 
-    if (!enabled || paused || muted) return;
+    if (!enabled || paused || muted || sleeping) return;
 
     const rec = new RecognitionCtor();
     recognition = rec;
-    rec.lang = 'en-US';
+    rec.lang = 'en-IN';
     rec.continuous = false;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
@@ -134,18 +135,18 @@ export function createWakeWordController({
       stopAll();
       if (code === 'not-allowed' || code === 'audio-capture') {
         enabled = false;
-        emitState('unsupported', 'Microphone access is denied or unavailable. Enable mic permissions or use typed commands.');
+        emitState('unsupported', 'Microphone access is denied or unavailable. Use Push to Talk or typed commands.');
         if (onError) onError({ code, message: 'Microphone access denied or unavailable for wake listening.' });
         return;
       }
-      emitState('unsupported', `Wake listener unavailable (${code}) in this Electron runtime. Use Test "Hey RiRI" Cue or typed commands.`);
+      emitState('unsupported', `Wake listener unavailable (${code}) here. Use Push to Talk, Test Cue, or typed commands.`);
       if (onError) onError({ code, message: `Wake-word engine stopped (${code}).` });
     };
 
     rec.onend = () => {
       if (recognition === rec) {
         recognition = null;
-        if (enabled && !paused && !muted && status === 'listening-wake') {
+        if (enabled && !paused && !muted && !sleeping && status === 'listening-wake') {
           restartTimer = setTimeout(startWakeRecognitionLoop, 250);
         }
       }
@@ -155,7 +156,7 @@ export function createWakeWordController({
       rec.start();
     } catch {
       stopAll();
-      emitState('unsupported', 'Could not start wake-word listener. Use typed commands or Test "Hey RiRI" Cue.');
+      emitState('unsupported', 'Could not start wake-word listener. Use Push to Talk or typed commands.');
     }
   }
 
@@ -163,6 +164,11 @@ export function createWakeWordController({
     if (!enabled) {
       stopAll();
       emitState('off', 'Hands-free wake listening is off.');
+      return;
+    }
+    if (sleeping) {
+      stopAll();
+      emitState('paused', 'Paused while computer sleeps.');
       return;
     }
     if (muted) {
@@ -178,15 +184,15 @@ export function createWakeWordController({
 
     try {
       if (!stream) await startAudioMonitor();
-      emitState('listening-wake', 'Listening locally for "Hey RiRI" (audio never saved or uploaded).');
+      emitState('listening-wake', 'Listening locally for "Hey RiRI" while awake.');
       startWakeRecognitionLoop();
     } catch (err) {
       stopAll();
       enabled = false;
       const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
       const msg = denied
-        ? 'Microphone permission was denied. Enable mic access in OS Settings or use typed commands.'
-        : `No usable microphone device found (${err?.message || 'error'}).`;
+        ? 'Microphone permission denied. Enable mic access or use typed commands.'
+        : `No usable microphone hardware found (${err?.message || 'error'}).`;
       emitState('unsupported', msg);
       if (onError) onError({ code: denied ? 'not-allowed' : 'audio-capture', message: msg });
     }
@@ -194,7 +200,7 @@ export function createWakeWordController({
 
   return {
     getState() {
-      return { status, enabled, paused, muted };
+      return { status, enabled, paused, muted, sleeping };
     },
     async setEnabled(next) {
       enabled = Boolean(next);
@@ -209,12 +215,12 @@ export function createWakeWordController({
       muted = Boolean(next);
       await sync();
     },
+    async setSleeping(next) {
+      sleeping = Boolean(next);
+      await sync();
+    },
     async resumeAfterCommand() {
-      if (enabled && !paused && !muted) {
-        await sync();
-      } else {
-        await sync();
-      }
+      await sync();
     },
     stop() {
       enabled = false;

@@ -35,14 +35,16 @@ body {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
   color: inherit;
 }
 
 button:focus-visible,
 input:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+select:focus-visible {
   outline: 2px solid var(--tomato);
   outline-offset: 2px;
 }
@@ -59,19 +61,31 @@ textarea:focus-visible {
 }
 
 .app-shell {
-  max-width: 1220px;
+  max-width: 1080px;
   margin: 0 auto;
   padding: 16px 20px 28px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 15px;
+  animation: deskReveal 260ms ease-out both;
+}
+
+@keyframes deskReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .console-topbar {
   background: var(--paper-card);
   border: 1.5px solid var(--border);
   box-shadow: var(--shadow);
-  padding: 12px 16px;
+  padding: 11px 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -243,7 +257,7 @@ textarea:focus-visible {
 .desk-main {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 15px;
 }
 
 .console-deck {
@@ -253,7 +267,7 @@ textarea:focus-visible {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 12px;
 }
 
 .deck-header {
@@ -261,8 +275,8 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(29, 28, 26, 0.22);
+  padding-bottom: 9px;
+  border-bottom: 1px solid rgba(29, 28, 26, 0.2);
 }
 
 .signal-strip {
@@ -358,7 +372,7 @@ textarea:focus-visible {
     height: 4px;
   }
   to {
-    height: 14px;
+    height: 13px;
   }
 }
 
@@ -366,7 +380,7 @@ textarea:focus-visible {
   background: var(--paper);
   border: 1.5px solid var(--border);
   border-radius: 3px;
-  padding: 9px 11px;
+  padding: 8px 11px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -374,18 +388,12 @@ textarea:focus-visible {
   gap: 10px;
 }
 
-.wake-controls-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
+.wake-controls-group,
 .wake-meter-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .wake-status-text {
@@ -394,8 +402,8 @@ textarea:focus-visible {
 }
 
 .mic-level-track {
-  width: 84px;
-  height: 8px;
+  width: 78px;
+  height: 7px;
   border: 1.5px solid var(--border);
   background: var(--paper-card);
   overflow: hidden;
@@ -417,8 +425,8 @@ textarea:focus-visible {
 
 .mic-trigger {
   position: relative;
-  min-width: 148px;
-  padding: 12px 16px;
+  min-width: 142px;
+  padding: 12px 15px;
   background: var(--paper);
   border: 1.5px solid var(--border);
   border-radius: 4px;
@@ -442,8 +450,8 @@ textarea:focus-visible {
 }
 
 .mic-icon-wrap {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   border: 1.5px solid var(--border);
   background: var(--tomato);
@@ -454,7 +462,7 @@ textarea:focus-visible {
 
 .mic-text {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -480,17 +488,17 @@ textarea:focus-visible {
 
 .mic-trigger.is-listening .mic-ring {
   opacity: 1;
-  animation: micRing 1.3s ease-out infinite;
+  animation: micRing 1.5s ease-out infinite;
 }
 
 @keyframes micRing {
   0% {
-    opacity: 0.85;
-    transform: scale(0.98);
+    opacity: 0.75;
+    transform: scale(0.985);
   }
   100% {
     opacity: 0;
-    transform: scale(1.04);
+    transform: scale(1.035);
   }
 }
 
@@ -577,6 +585,7 @@ textarea:focus-visible {
 
 .command-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   background: var(--paper);
@@ -592,7 +601,7 @@ textarea:focus-visible {
 }
 
 .command-bar input {
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
   border: none;
   background: transparent;
@@ -607,6 +616,16 @@ textarea:focus-visible {
 .command-bar:focus-within {
   outline: 2px solid var(--tomato);
   outline-offset: 2px;
+}
+
+.lang-select {
+  background: var(--paper-well);
+  border: 1.5px solid var(--border);
+  border-radius: 3px;
+  padding: 5px 7px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
 .run-btn,
@@ -626,14 +645,6 @@ textarea:focus-visible {
   background: #33312D;
 }
 
-.deck-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 4px;
-}
-
-.browser-strip,
 .examples-strip {
   display: flex;
   flex-wrap: wrap;
@@ -647,11 +658,10 @@ textarea:focus-visible {
   font-weight: 700;
   letter-spacing: 0.06em;
   color: var(--ink-muted);
-  min-width: 66px;
 }
 
-.browser-pills,
 .example-chips,
+.browser-pills,
 .apps-grid {
   display: flex;
   flex-wrap: wrap;
@@ -722,7 +732,7 @@ textarea:focus-visible {
 .help-grid,
 .setup-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
   gap: 12px;
 }
 
@@ -765,6 +775,13 @@ textarea:focus-visible {
   gap: 10px;
 }
 
+.setup-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+
 .llm-form {
   display: flex;
   flex-direction: column;
@@ -788,17 +805,8 @@ textarea:focus-visible {
 
 .workspace-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.workspace-grid.single-focus {
   grid-template-columns: 1fr;
-}
-
-.history-panel,
-.setup-panel {
-  grid-column: 1 / -1;
+  gap: 15px;
 }
 
 .panel-header {
@@ -853,25 +861,35 @@ textarea:focus-visible {
 .inline-form {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
-.inline-form input,
-.note-form textarea {
+.inline-form input[type='text']:first-of-type {
+  flex: 1 1 200px;
   background: var(--paper);
   border: 1.5px solid var(--border);
   border-radius: 3px;
   padding: 7px 9px;
 }
 
-.inline-form input[type='text']:first-of-type {
-  flex: 1 1 180px;
-}
-
 .time-input {
-  width: 132px;
+  width: 170px;
+  background: var(--paper);
+  border: 1.5px solid var(--border);
+  border-radius: 3px;
+  padding: 7px 9px;
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.cloud-optin-check {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  cursor: pointer;
 }
 
 .note-form {
@@ -882,6 +900,10 @@ textarea:focus-visible {
 
 .note-form textarea {
   width: 100%;
+  background: var(--paper);
+  border: 1.5px solid var(--border);
+  border-radius: 3px;
+  padding: 7px 9px;
   resize: vertical;
 }
 
@@ -918,6 +940,20 @@ textarea:focus-visible {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+
+.item-row.is-due-flash {
+  animation: softDueHighlight 2.2s ease-out 1;
+  background: #F4F8DC;
+}
+
+@keyframes softDueHighlight {
+  0% {
+    background: var(--acid);
+  }
+  100% {
+    background: #F4F8DC;
+  }
 }
 
 .task-main {
@@ -969,25 +1005,38 @@ textarea:focus-visible {
 }
 
 .item-meta {
-  margin-top: 3px;
+  margin-top: 4px;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-muted);
 }
 
-.due-badge {
+.due-badge,
+.cloud-pill {
   padding: 1px 6px;
   border: 1px solid var(--border);
   background: var(--paper-well);
   color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 
 .due-badge.is-due {
   background: var(--tomato);
   color: var(--paper-card);
+}
+
+.cloud-pill {
+  cursor: pointer;
+}
+
+.cloud-pill.is-synced {
+  background: var(--acid);
+  color: var(--acid-ink);
 }
 
 .delete-btn {
@@ -1073,11 +1122,7 @@ textarea:focus-visible {
   font-size: 13px;
 }
 
-@media (max-width: 860px) {
-  .workspace-grid {
-    grid-template-columns: 1fr;
-  }
-
+@media (max-width: 820px) {
   .deck-core {
     grid-template-columns: 1fr;
   }
@@ -1089,11 +1134,17 @@ textarea:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-shell,
+  .mic-trigger.is-listening .mic-ring,
+  .equalizer.is-active .eq-bar,
+  .equalizer.is-speaking .eq-bar,
+  .item-row.is-due-flash {
+    animation: none !important;
+  }
+
   *,
   *::before,
   *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
 }

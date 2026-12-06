@@ -4,17 +4,18 @@ const crypto = require('node:crypto');
 const { ALLOWED_BROWSERS } = require('./adapters/shared');
 
 const MAX_HISTORY = 30;
+const ALLOWED_SPEECH_LANGS = new Set(['auto', 'en-IN', 'hi-IN', 'en-US']);
 
-function sanitizeLlmEndpoint(value) {
-  if (typeof value !== 'string' || !value.trim()) return 'http://127.0.0.1:11434/api/generate';
+function sanitizeUrl(value, defaultValue = '') {
+  if (typeof value !== 'string' || !value.trim()) return defaultValue;
   try {
     const parsed = new URL(value.trim());
     const isLocal = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
     if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLocal)) {
-      return parsed.toString();
+      return parsed.toString().replace(/\/$/, '');
     }
   } catch {}
-  return 'http://127.0.0.1:11434/api/generate';
+  return defaultValue;
 }
 
 function defaultState() {
@@ -25,13 +26,39 @@ function defaultState() {
     settings: {
       spokenReplies: true,
       preferredBrowser: 'default',
+      speechLang: 'auto',
       handsFreeWake: false,
       micMuted: false,
       startOnLogin: false,
       llmEnabled: false,
       llmEndpoint: 'http://127.0.0.1:11434/api/generate',
-      llmModel: 'llama3.2:3b'
+      llmModel: 'llama3.2:3b',
+      cloudEnabled: false,
+      cloudEndpoint: '',
+      cloudToken: '',
+      cloudEmail: '',
+      cloudWhatsapp: '',
+      cloudWhatsappOptIn: false
     }
+  };
+}
+
+function sanitizeTask(t) {
+  return {
+    id: String(t.id),
+    title: String(t.title),
+    dueAt: t.dueAt || null,
+    timezone: 'Asia/Kolkata',
+    completed: Boolean(t.completed),
+    reminded: Boolean(t.reminded),
+    cloudSync: Boolean(t.cloudSync),
+    cloudChannels: {
+      email: typeof t.cloudChannels?.email === 'boolean' ? t.cloudChannels.email : true,
+      whatsapp: typeof t.cloudChannels?.whatsapp === 'boolean' ? t.cloudChannels.whatsapp : false
+    },
+    cloudSentAt: typeof t.cloudSentAt === 'string' ? t.cloudSentAt : null,
+    createdAt: typeof t.createdAt === 'string' ? t.createdAt : new Date().toISOString(),
+    updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : (typeof t.createdAt === 'string' ? t.createdAt : new Date().toISOString())
   };
 }
 
@@ -41,17 +68,24 @@ function sanitizeState(raw) {
   const s = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
   return {
     notes: Array.isArray(raw.notes) ? raw.notes.filter((n) => n && typeof n.id === 'string' && typeof n.text === 'string') : [],
-    tasks: Array.isArray(raw.tasks) ? raw.tasks.filter((t) => t && typeof t.id === 'string' && typeof t.title === 'string') : [],
+    tasks: Array.isArray(raw.tasks) ? raw.tasks.filter((t) => t && typeof t.id === 'string' && typeof t.title === 'string').map(sanitizeTask) : [],
     history: Array.isArray(raw.history) ? raw.history.slice(0, MAX_HISTORY) : [],
     settings: {
       spokenReplies: typeof s.spokenReplies === 'boolean' ? s.spokenReplies : true,
       preferredBrowser: ALLOWED_BROWSERS.has(s.preferredBrowser) ? s.preferredBrowser : 'default',
+      speechLang: ALLOWED_SPEECH_LANGS.has(s.speechLang) ? s.speechLang : 'auto',
       handsFreeWake: typeof s.handsFreeWake === 'boolean' ? s.handsFreeWake : false,
       micMuted: typeof s.micMuted === 'boolean' ? s.micMuted : false,
       startOnLogin: typeof s.startOnLogin === 'boolean' ? s.startOnLogin : false,
       llmEnabled: typeof s.llmEnabled === 'boolean' ? s.llmEnabled : false,
-      llmEndpoint: sanitizeLlmEndpoint(s.llmEndpoint),
-      llmModel: typeof s.llmModel === 'string' && s.llmModel.trim() ? s.llmModel.trim().slice(0, 80) : 'llama3.2:3b'
+      llmEndpoint: sanitizeUrl(s.llmEndpoint, 'http://127.0.0.1:11434/api/generate'),
+      llmModel: typeof s.llmModel === 'string' && s.llmModel.trim() ? s.llmModel.trim().slice(0, 80) : 'llama3.2:3b',
+      cloudEnabled: typeof s.cloudEnabled === 'boolean' ? s.cloudEnabled : false,
+      cloudEndpoint: sanitizeUrl(s.cloudEndpoint, ''),
+      cloudToken: typeof s.cloudToken === 'string' ? s.cloudToken.trim().slice(0, 200) : '',
+      cloudEmail: typeof s.cloudEmail === 'string' ? s.cloudEmail.trim().slice(0, 160) : '',
+      cloudWhatsapp: typeof s.cloudWhatsapp === 'string' ? s.cloudWhatsapp.trim().slice(0, 32) : '',
+      cloudWhatsappOptIn: typeof s.cloudWhatsappOptIn === 'boolean' ? s.cloudWhatsappOptIn : false
     }
   };
 }
@@ -123,20 +157,26 @@ function createStore(filePath) {
       let dueAt = null;
       if (input?.dueAt !== null && input?.dueAt !== undefined && input?.dueAt !== '') {
         const parsed = new Date(input.dueAt);
-        if (Number.isNaN(parsed.getTime())) {
-          throw new Error('Invalid due time.');
-        }
+        if (Number.isNaN(parsed.getTime())) throw new Error('Invalid due time.');
         dueAt = parsed.toISOString();
       }
+      const nowIso = new Date().toISOString();
       const state = read();
-      const task = {
+      const task = sanitizeTask({
         id: crypto.randomUUID(),
         title,
         dueAt,
         completed: false,
         reminded: false,
-        createdAt: new Date().toISOString()
-      };
+        cloudSync: Boolean(input?.cloudSync),
+        cloudChannels: {
+          email: input?.cloudChannels?.email !== undefined ? Boolean(input.cloudChannels.email) : true,
+          whatsapp: Boolean(input?.cloudChannels?.whatsapp)
+        },
+        cloudSentAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
       state.tasks = [task, ...state.tasks];
       write(state);
       return { task, tasks: state.tasks };
@@ -146,14 +186,58 @@ function createStore(filePath) {
       if (typeof id !== 'string' || !id) throw new Error('Invalid task id.');
       const state = read();
       let updated = null;
+      const nowIso = new Date().toISOString();
       state.tasks = state.tasks.map((task) => {
         if (task.id !== id) return task;
-        updated = { ...task, completed: !task.completed };
+        updated = { ...task, completed: !task.completed, updatedAt: nowIso };
         return updated;
       });
       if (!updated) throw new Error('Task not found.');
       write(state);
       return { task: updated, tasks: state.tasks };
+    },
+
+    setTaskCloudSync(id, payload = {}) {
+      if (typeof id !== 'string' || !id) throw new Error('Invalid task id.');
+      const state = read();
+      let updated = null;
+      const nowIso = new Date().toISOString();
+      state.tasks = state.tasks.map((task) => {
+        if (task.id !== id) return task;
+        updated = {
+          ...task,
+          cloudSync: typeof payload.cloudSync === 'boolean' ? payload.cloudSync : task.cloudSync,
+          cloudChannels: {
+            email: typeof payload.email === 'boolean' ? payload.email : task.cloudChannels.email,
+            whatsapp: typeof payload.whatsapp === 'boolean' ? payload.whatsapp : task.cloudChannels.whatsapp
+          },
+          updatedAt: nowIso
+        };
+        return updated;
+      });
+      if (!updated) throw new Error('Task not found.');
+      write(state);
+      return { task: updated, tasks: state.tasks };
+    },
+
+    applyCloudTasks(remoteTasks = []) {
+      if (!Array.isArray(remoteTasks)) return read().tasks;
+      const state = read();
+      const remoteById = new Map(remoteTasks.filter((t) => t && t.id).map((t) => [t.id, t]));
+      state.tasks = state.tasks.map((localTask) => {
+        const remote = remoteById.get(localTask.id);
+        if (!remote) return localTask;
+        const remoteTime = new Date(remote.updatedAt || 0).getTime();
+        const localTime = new Date(localTask.updatedAt || 0).getTime();
+        return {
+          ...localTask,
+          completed: remoteTime >= localTime ? Boolean(remote.completed) : localTask.completed,
+          updatedAt: remoteTime >= localTime ? (remote.updatedAt || localTask.updatedAt) : localTask.updatedAt,
+          cloudSentAt: remote.sentAt || localTask.cloudSentAt
+        };
+      });
+      write(state);
+      return state.tasks;
     },
 
     deleteTask(id) {
@@ -181,15 +265,23 @@ function createStore(filePath) {
       const updated = {
         spokenReplies: typeof nextSettings.spokenReplies === 'boolean' ? nextSettings.spokenReplies : cur.spokenReplies,
         preferredBrowser: ALLOWED_BROWSERS.has(nextSettings.preferredBrowser) ? nextSettings.preferredBrowser : cur.preferredBrowser,
+        speechLang: ALLOWED_SPEECH_LANGS.has(nextSettings.speechLang) ? nextSettings.speechLang : cur.speechLang,
         handsFreeWake: typeof nextSettings.handsFreeWake === 'boolean' ? nextSettings.handsFreeWake : cur.handsFreeWake,
         micMuted: typeof nextSettings.micMuted === 'boolean' ? nextSettings.micMuted : cur.micMuted,
         startOnLogin: typeof nextSettings.startOnLogin === 'boolean' ? nextSettings.startOnLogin : cur.startOnLogin,
         llmEnabled: typeof nextSettings.llmEnabled === 'boolean' ? nextSettings.llmEnabled : cur.llmEnabled,
-        llmEndpoint: nextSettings.llmEndpoint !== undefined ? sanitizeLlmEndpoint(nextSettings.llmEndpoint) : cur.llmEndpoint,
+        llmEndpoint: nextSettings.llmEndpoint !== undefined ? sanitizeUrl(nextSettings.llmEndpoint, cur.llmEndpoint) : cur.llmEndpoint,
         llmModel:
           typeof nextSettings.llmModel === 'string' && nextSettings.llmModel.trim()
             ? nextSettings.llmModel.trim().slice(0, 80)
-            : cur.llmModel
+            : cur.llmModel,
+        cloudEnabled: typeof nextSettings.cloudEnabled === 'boolean' ? nextSettings.cloudEnabled : cur.cloudEnabled,
+        cloudEndpoint: nextSettings.cloudEndpoint !== undefined ? sanitizeUrl(nextSettings.cloudEndpoint, '') : cur.cloudEndpoint,
+        cloudToken: typeof nextSettings.cloudToken === 'string' ? nextSettings.cloudToken.trim().slice(0, 200) : cur.cloudToken,
+        cloudEmail: typeof nextSettings.cloudEmail === 'string' ? nextSettings.cloudEmail.trim().slice(0, 160) : cur.cloudEmail,
+        cloudWhatsapp: typeof nextSettings.cloudWhatsapp === 'string' ? nextSettings.cloudWhatsapp.trim().slice(0, 32) : cur.cloudWhatsapp,
+        cloudWhatsappOptIn:
+          typeof nextSettings.cloudWhatsappOptIn === 'boolean' ? nextSettings.cloudWhatsappOptIn : cur.cloudWhatsappOptIn
       };
       state.settings = updated;
       write(state);
@@ -225,5 +317,6 @@ function createStore(filePath) {
 
 module.exports = {
   createStore,
-  ALLOWED_BROWSERS
+  ALLOWED_BROWSERS,
+  ALLOWED_SPEECH_LANGS
 };

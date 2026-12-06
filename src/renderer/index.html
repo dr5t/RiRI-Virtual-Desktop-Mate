@@ -14,7 +14,7 @@
         <span class="brand-badge" aria-hidden="true">DM</span>
         <div class="brand-titles">
           <h1 class="brand-name">DeskMate</h1>
-          <p class="brand-sub">EDITORIAL VOICE DESK // HANDS-FREE CONSOLE</p>
+          <p class="brand-sub">EDITORIAL VOICE DESK // ASIA/KOLKATA</p>
         </div>
       </div>
 
@@ -27,9 +27,9 @@
       </nav>
 
       <div class="topbar-controls">
-        <div class="clock-readout" aria-label="Local clock">
+        <div class="clock-readout" aria-label="IST local clock">
           <span class="clock-time" id="live-clock">--:--:--</span>
-          <span class="clock-date" id="live-date">---</span>
+          <span class="clock-date" id="live-date">--- IST</span>
         </div>
 
         <button
@@ -41,7 +41,7 @@
           title="Toggle spoken replies"
         >
           <span class="led-dot" aria-hidden="true"></span>
-          <span class="switch-label">Spoken: <strong id="spoken-state">ON</strong></span>
+          <span>Spoken: <strong id="spoken-state">ON</strong></span>
         </button>
 
         <button type="button" id="help-toggle" class="icon-btn" aria-expanded="false">Help</button>
@@ -53,7 +53,7 @@
         <div class="deck-header">
           <div class="signal-strip">
             <span class="status-pill" id="console-mode-pill">READY</span>
-            <span class="station-tag" id="platform-tag">LOCAL CONSOLE // NO RAW AUDIO SAVED</span>
+            <span class="station-tag" id="platform-tag">LOCAL CONSOLE // NO AUDIO SAVED</span>
           </div>
           <div class="equalizer" id="equalizer" aria-hidden="true">
             <span class="eq-bar"></span>
@@ -82,7 +82,7 @@
             <button
               type="button"
               id="mute-toggle"
-              class="switch-btn"
+              class="switch-btn is-on"
               role="switch"
               aria-checked="false"
             >
@@ -90,7 +90,7 @@
               <span id="mute-state-label">Mic Live</span>
             </button>
 
-            <button type="button" id="test-wake-btn" class="small-btn">Test “Hey RiRI” Cue</button>
+            <button type="button" id="test-wake-btn" class="small-btn">Test “Hey RiRI”</button>
           </div>
 
           <div class="wake-meter-group">
@@ -105,7 +105,7 @@
           <button type="button" id="mic-button" class="mic-trigger" aria-pressed="false">
             <span class="mic-ring" aria-hidden="true"></span>
             <span class="mic-icon-wrap" aria-hidden="true">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
                 <rect x="8.5" y="2.5" width="7" height="11" rx="3.5" fill="currentColor"/>
                 <path d="M5 12.5C5 16.37 8.13 19.5 12 19.5C15.87 19.5 19 16.37 19 12.5" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
                 <line x1="12" y1="19.5" x2="12" y2="22" stroke="currentColor" stroke-width="2"/>
@@ -118,12 +118,12 @@
           <div class="console-readout">
             <div class="transcript-line">
               <span class="readout-label">INPUT</span>
-              <span class="readout-value" id="last-transcript">Say “Hey RiRI” (when enabled), click Push to Talk, or type a command below.</span>
+              <span class="readout-value" id="last-transcript">Say “Hey RiRI”, click Push to Talk, or type in Hindi, Hinglish, or English.</span>
             </div>
             <div class="status-banner" id="status-banner" role="status" aria-live="polite">
               <div class="status-copy">
                 <span class="readout-label">STATUS</span>
-                <span id="status-message">Console ready. Typed commands are always available.</span>
+                <span id="status-message">Console ready. Typed commands work anytime.</span>
               </div>
               <div class="banner-actions">
                 <button type="button" id="confirm-action-btn" class="small-btn primary-btn" hidden>Confirm</button>
@@ -141,28 +141,25 @@
             id="command-input"
             type="text"
             autocomplete="off"
-            placeholder='Type a command: "Open Brave and search YouTube for lo-fi study music"'
+            placeholder='Try: "RiRI, DBMS revision shaam 6 baje yaad dila dena" or "Aaj mere kya tasks hain?"'
           >
+          <label class="sr-only" for="speech-lang-select">Speech language</label>
+          <select id="speech-lang-select" class="lang-select" title="Speech recognition language">
+            <option value="auto">Auto (HI/EN)</option>
+            <option value="hi-IN">Hindi (hi-IN)</option>
+            <option value="en-IN">English (en-IN)</option>
+            <option value="en-US">English (en-US)</option>
+          </select>
           <button type="submit" class="run-btn">Run</button>
         </form>
 
-        <div class="deck-footer">
-          <div class="browser-strip">
-            <span class="strip-label">BROWSER</span>
-            <div class="browser-pills" id="browser-pills" role="group" aria-label="Preferred browser"></div>
-          </div>
-
-          <div class="examples-strip">
-            <span class="strip-label">TRY</span>
-            <div class="example-chips" id="example-chips">
-              <button type="button" class="chip-btn" data-cmd="Open Brave and search YouTube for lo-fi study music">YouTube in Brave</button>
-              <button type="button" class="chip-btn" data-cmd="Search YouTube for Arijit Singh in Chrome">YouTube in Chrome</button>
-              <button type="button" class="chip-btn" data-cmd="Open Calculator">Open Calculator</button>
-              <button type="button" class="chip-btn" data-cmd="Pause music">Pause Media</button>
-              <button type="button" class="chip-btn" data-cmd="Save a note about normalization">Save Note</button>
-              <button type="button" class="chip-btn" data-cmd="Remind me to finish DBMS at 6:30 PM">Remind DBMS 6:30 PM</button>
-              <button type="button" class="chip-btn" data-cmd="What time is it?">Current Time</button>
-            </div>
+        <div class="examples-strip">
+          <span class="strip-label">QUICK</span>
+          <div class="example-chips" id="example-chips">
+            <button type="button" class="chip-btn" data-cmd="Aaj mere kya tasks hain?">Aaj ke tasks</button>
+            <button type="button" class="chip-btn" data-cmd="RiRI, DBMS revision shaam 6 baje yaad dila dena.">Remind DBMS 6 PM</button>
+            <button type="button" class="chip-btn" data-cmd="Brave kholo aur YouTube par lo-fi music search karo.">YouTube in Brave</button>
+            <button type="button" class="chip-btn" data-cmd="Normalization par note save karo.">Save Note</button>
           </div>
         </div>
       </section>
@@ -170,51 +167,50 @@
       <section class="help-card" id="help-card" hidden aria-label="Supported commands guide">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">Supported Commands</h2>
-            <p class="panel-subtitle">Validated local routing — no shell execution from voice, typed text, or LLM output.</p>
+            <h2 class="panel-title">Supported Commands (Hindi / Hinglish / English)</h2>
+            <p class="panel-subtitle">Validated local routing — no arbitrary shell commands from speech or text.</p>
           </div>
           <button type="button" id="help-close" class="small-btn">Close</button>
         </div>
         <div class="help-grid">
           <div class="help-group">
-            <h3>Apps, Browser &amp; YouTube</h3>
+            <h3>Tasks &amp; Reminders (IST)</h3>
             <ul>
-              <li><code>Open Notes</code> / <code>Open Calculator</code> / <code>Open Terminal</code></li>
-              <li><code>Open Brave and search YouTube for lo-fi study music</code></li>
-              <li><code>Search YouTube for Arijit Singh in Chrome</code></li>
-              <li><code>Open Chrome and search for HTML form tutorials</code></li>
-              <li><code>Play study music</code> (opens YouTube results)</li>
+              <li><code>Aaj mere kya tasks hain?</code></li>
+              <li><code>Mera pending kaam bata</code></li>
+              <li><code>RiRI, DBMS revision shaam 6 baje yaad dila dena</code></li>
+              <li><code>Complete DBMS revision</code></li>
             </ul>
           </div>
           <div class="help-group">
-            <h3>Notes &amp; Reminders</h3>
+            <h3>Browsers, YouTube &amp; Notes</h3>
             <ul>
-              <li><code>Save a note about normalization</code></li>
-              <li><code>Remind me to finish DBMS at 6:30 PM</code></li>
-              <li><code>Remind me in 15 minutes to stretch</code></li>
-              <li><code>Delete all notes</code> (asks confirmation first)</li>
+              <li><code>Brave kholo aur YouTube par lo-fi music search karo</code></li>
+              <li><code>Chrome mein HTML form tutorials search karo</code></li>
+              <li><code>Normalization par note save karo</code></li>
+              <li><code>Play music</code> (opens YouTube results)</li>
             </ul>
           </div>
           <div class="help-group">
-            <h3>Media &amp; Desk Info</h3>
+            <h3>Apps, Media &amp; Time</h3>
             <ul>
-              <li><code>Pause music</code> / <code>Resume music</code> / <code>Next track</code></li>
-              <li><code>Mute volume</code> / <code>Volume up</code></li>
-              <li><code>What time is it?</code> / <code>What is today's date?</code></li>
-              <li><code>Show today's tasks</code> / <code>Help</code></li>
+              <li><code>Open Calculator</code> / <code>Terminal kholo</code></li>
+              <li><code>Pause music</code> / <code>Next track</code></li>
+              <li><code>What time is it?</code> / <code>Aaj ki date kya hai?</code></li>
+              <li><code>Delete all notes</code> (asks confirmation)</li>
             </ul>
           </div>
         </div>
       </section>
 
       <div class="workspace-grid" id="workspace-grid">
-        <section class="panel-card" id="tasks-panel" aria-label="Today's board">
+        <section class="panel-card tasks-panel" id="tasks-panel" aria-label="Today's tasks">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">Today’s Board</h2>
-              <p class="panel-subtitle">Due reminders trigger a desktop notice only while DeskMate is open.</p>
+              <h2 class="panel-title" id="tasks-panel-title">Today’s Pending Tasks</h2>
+              <p class="panel-subtitle" id="tasks-panel-sub">Times shown in Asia/Kolkata (IST). Cloud fallback: <strong id="cloud-inline-status">Unavailable</strong>.</p>
             </div>
-            <div class="filter-group" role="group" aria-label="Filter tasks">
+            <div class="filter-group" id="task-filter-group" hidden role="group" aria-label="Filter tasks">
               <button type="button" class="filter-btn is-active" data-filter="all">All</button>
               <button type="button" class="filter-btn" data-filter="pending">Pending</button>
               <button type="button" class="filter-btn" data-filter="done">Done</button>
@@ -223,23 +219,27 @@
 
           <form id="task-form" class="inline-form">
             <label class="sr-only" for="task-title-input">Task title</label>
-            <input id="task-title-input" type="text" placeholder="Task title (e.g. Finish DBMS lab)" required>
+            <input id="task-title-input" type="text" placeholder="Add a task (e.g. DBMS revision)" required>
             <label class="sr-only" for="task-time-input">Reminder time</label>
-            <input id="task-time-input" class="time-input" type="text" placeholder="6:30 PM or in 15m">
+            <input id="task-time-input" class="time-input" type="text" placeholder="shaam 6 baje / 6:30 PM">
+            <label class="cloud-optin-check" title="Sync this reminder to cloud if configured for off-PC delivery">
+              <input id="task-cloud-input" type="checkbox">
+              <span>Cloud</span>
+            </label>
             <button type="submit" class="small-btn primary-btn">Add</button>
           </form>
 
           <ul class="item-list" id="tasks-list"></ul>
           <div class="empty-state" id="tasks-empty" hidden>
-            No tasks on Today’s board yet. Add one above or say “Remind me to finish DBMS at 6:30 PM.”
+            No pending tasks today. Add one above or try “RiRI, DBMS revision shaam 6 baje yaad dila dena.”
           </div>
         </section>
 
-        <section class="panel-card" id="notes-panel" aria-label="Desk notes">
+        <section class="panel-card" id="notes-panel" hidden aria-label="Desk notes">
           <div class="panel-header">
             <div>
               <h2 class="panel-title">Scratch Notes</h2>
-              <p class="panel-subtitle">Saved locally on your machine between sessions.</p>
+              <p class="panel-subtitle">Saved locally on your machine between launches.</p>
             </div>
             <span class="count-tag" id="notes-total-tag">0 saved</span>
           </div>
@@ -248,48 +248,48 @@
             <label class="sr-only" for="note-input">Write a note</label>
             <textarea id="note-input" rows="2" placeholder="Write a study note or snippet..." required></textarea>
             <div class="note-form-actions">
-              <span class="hint-text">Or command: “Save a note about normalization”</span>
+              <span class="hint-text">Or command: “Normalization par note save karo”</span>
               <button type="submit" class="small-btn primary-btn">Save Note</button>
             </div>
           </form>
 
           <ul class="item-list" id="notes-list"></ul>
           <div class="empty-state" id="notes-empty" hidden>
-            No notes saved yet. Capture one here or via the console.
+            No notes saved yet. Capture one here or via command.
           </div>
         </section>
 
-        <section class="panel-card history-panel" id="history-panel" aria-label="Command log">
+        <section class="panel-card history-panel" id="history-panel" hidden aria-label="Command log">
           <div class="panel-header">
             <div>
               <h2 class="panel-title">Command Log</h2>
-              <p class="panel-subtitle">Recent voice and typed commands with real execution status.</p>
+              <p class="panel-subtitle">Recent voice and typed commands with real status.</p>
             </div>
             <button type="button" id="clear-history-btn" class="small-btn">Clear Log</button>
           </div>
 
           <ul class="history-list" id="history-list"></ul>
           <div class="empty-state" id="history-empty" hidden>
-            No commands run yet. Try clicking any chip above or typing a command.
+            No commands run yet.
           </div>
         </section>
 
-        <section class="panel-card setup-panel" id="setup-panel" hidden aria-label="Desktop and adapter setup">
+        <section class="panel-card setup-panel" id="setup-panel" hidden aria-label="Desktop, voice, and cloud setup">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">Desktop &amp; OS Setup</h2>
-              <p class="panel-subtitle">Login launch, tray status, detected local apps, and optional local LLM fallback.</p>
+              <h2 class="panel-title">Setup &amp; Adapters</h2>
+              <p class="panel-subtitle">Start with computer, voice capabilities, browsers/apps, and optional cloud reminders.</p>
             </div>
             <span class="count-tag" id="setup-os-tag">OS</span>
           </div>
 
           <div class="setup-grid">
             <div class="setup-box">
-              <h3>Desktop Behavior</h3>
+              <h3>Desktop &amp; Voice</h3>
               <div class="setup-row">
                 <div>
-                  <strong>Start on Login</strong>
-                  <p class="hint-text" id="login-status-hint">Launch DeskMate automatically when signing into your desktop.</p>
+                  <strong>Start with computer</strong>
+                  <p class="hint-text" id="login-status-hint">Launches DeskMate quietly into the tray/menu bar on login. No account login required.</p>
                 </div>
                 <button type="button" id="login-toggle" class="switch-btn" role="switch" aria-checked="false">
                   <span class="led-dot" aria-hidden="true"></span>
@@ -298,36 +298,72 @@
               </div>
               <div class="setup-row">
                 <div>
-                  <strong>Menu Bar / System Tray</strong>
-                  <p class="hint-text" id="tray-status-text">Active in system tray. Closing the window keeps DeskMate running until Quit.</p>
+                  <strong>Hindi System Voice (TTS)</strong>
+                  <p class="hint-text" id="hindi-voice-status">Checking system voices...</p>
                 </div>
-                <span class="count-tag" id="tray-badge">ACTIVE</span>
+                <span class="count-tag" id="tray-badge">TRAY ON</span>
+              </div>
+              <div class="setup-subblock">
+                <span class="field-label">Preferred Browser</span>
+                <div class="browser-pills" id="browser-pills" role="group" aria-label="Preferred browser"></div>
               </div>
             </div>
 
             <div class="setup-box">
-              <h3>Optional Local LLM Router</h3>
-              <p class="hint-text">Off by default. When enabled, unrecognized phrases ask your local Ollama server for a JSON intent, then pass strict allowlist validation.</p>
+              <h3>Cloud Reminders (When PC Is Off)</h3>
+              <p class="hint-text" id="cloud-setup-status">Cloud fallback unavailable (not configured). Only tasks you mark as Cloud sync when enabled. Email API keys and WhatsApp tokens stay server-side in cloud/server.js.</p>
+              <form id="cloud-form" class="llm-form">
+                <div class="setup-row">
+                  <label for="cloud-toggle"><strong>Enable Cloud Sync</strong></label>
+                  <button type="button" id="cloud-toggle" class="switch-btn" role="switch" aria-checked="false">
+                    <span class="led-dot" aria-hidden="true"></span>
+                    <span id="cloud-state-label">OFF</span>
+                  </button>
+                </div>
+                <label class="field-label" for="cloud-endpoint-input">Cloud Scheduler URL (HTTPS or localhost)</label>
+                <input id="cloud-endpoint-input" type="url" placeholder="http://127.0.0.1:8787">
+                <label class="field-label" for="cloud-token-input">Sync Bearer Token (DESKMATE_CLOUD_SECRET)</label>
+                <input id="cloud-token-input" type="password" placeholder="Optional bearer token">
+                <label class="field-label" for="cloud-email-input">Email Recipient (Primary, uses server Resend key)</label>
+                <input id="cloud-email-input" type="email" placeholder="student@example.com">
+                <label class="field-label" for="cloud-wa-input">Official WhatsApp Phone (Optional E.164)</label>
+                <input id="cloud-wa-input" type="text" placeholder="+9198XXXXXXXX">
+                <label class="cloud-optin-check">
+                  <input id="cloud-wa-optin" type="checkbox">
+                  <span>I explicitly opt in to official WhatsApp template reminders (requires Meta Business verification &amp; template fees)</span>
+                </label>
+                <div class="banner-actions">
+                  <button type="submit" class="small-btn primary-btn">Save Cloud Settings</button>
+                  <button type="button" id="cloud-sync-btn" class="small-btn">Sync Now</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="setup-grid">
+            <div class="setup-box">
+              <h3>Detected Desktop Apps</h3>
+              <div class="apps-grid" id="apps-grid"></div>
+            </div>
+
+            <div class="setup-box">
+              <h3>Optional Local LLM Fallback</h3>
+              <p class="hint-text">Off by default. Unrecognized queries can ask local Ollama for a JSON intent, validated strictly before running.</p>
               <form id="llm-form" class="llm-form">
                 <div class="setup-row">
-                  <label for="llm-toggle"><strong>Enable Local LLM Fallback</strong></label>
+                  <label for="llm-toggle"><strong>Enable Local LLM</strong></label>
                   <button type="button" id="llm-toggle" class="switch-btn" role="switch" aria-checked="false">
                     <span class="led-dot" aria-hidden="true"></span>
                     <span id="llm-state-label">OFF</span>
                   </button>
                 </div>
-                <label class="field-label" for="llm-endpoint-input">Endpoint (localhost or HTTPS)</label>
+                <label class="field-label" for="llm-endpoint-input">Endpoint</label>
                 <input id="llm-endpoint-input" type="url" placeholder="http://127.0.0.1:11434/api/generate">
-                <label class="field-label" for="llm-model-input">Model Name</label>
+                <label class="field-label" for="llm-model-input">Model</label>
                 <input id="llm-model-input" type="text" placeholder="llama3.2:3b">
                 <button type="submit" class="small-btn primary-btn">Save LLM Settings</button>
               </form>
             </div>
-          </div>
-
-          <div class="setup-box">
-            <h3>Detected Desktop Apps (Click to Launch)</h3>
-            <div class="apps-grid" id="apps-grid"></div>
           </div>
         </section>
       </div>

@@ -1,8 +1,9 @@
 import { captureOneCommand } from './services/stt.mjs';
-import { speakResponse as ttsSpeak, speakAndWait } from './services/tts.mjs';
+import { speakResponse as ttsSpeak, speakAndWait, getSpeechVoiceCapabilities } from './services/tts.mjs';
 import { playListeningCue } from './services/audioCue.mjs';
 import { createWakeWordController, matchesWakePhrase, extractPostWakeCommand } from './services/wakeWord.mjs';
 import { proposeIntentWithLLM } from './services/llm.mjs';
+import { formatClockIST, formatTimeIST } from './services/time.mjs';
 import {
   parseCommand,
   validateIntent,
@@ -23,7 +24,10 @@ export {
   validateIntent,
   parseDueTime,
   formatDueTime,
+  formatClockIST,
+  formatTimeIST,
   speakAndWait,
+  getSpeechVoiceCapabilities,
   playListeningCue,
   createWakeWordController,
   matchesWakePhrase,
@@ -68,17 +72,13 @@ export async function openBrowserSearch({ browser = 'default', site = 'web', que
 
 export async function openApp(appName) {
   const bridge = getBridge();
-  if (!bridge) {
-    return { ok: false, error: 'App launching requires the DeskMate desktop app.' };
-  }
+  if (!bridge) return { ok: false, error: 'App launching requires the DeskMate desktop app.' };
   return bridge.openApp(appName);
 }
 
 export async function controlMedia(action) {
   const bridge = getBridge();
-  if (!bridge) {
-    return { ok: false, error: 'Media controls require the DeskMate desktop app.' };
-  }
+  if (!bridge) return { ok: false, error: 'Media controls require the DeskMate desktop app.' };
   return bridge.controlMedia(action);
 }
 
@@ -100,10 +100,10 @@ export async function clearNotes() {
   return bridge.clearNotes();
 }
 
-export async function createReminder({ title, dueAt = null }) {
+export async function createReminder({ title, dueAt = null, cloudSync = false, cloudChannels = { email: true, whatsapp: false } }) {
   const bridge = getBridge();
   if (!bridge) throw new Error('Desktop storage bridge unavailable.');
-  return bridge.createTask({ title, dueAt });
+  return bridge.createTask({ title, dueAt, cloudSync, cloudChannels });
 }
 
 export async function listTasks() {
@@ -117,6 +117,12 @@ export async function completeTask(id) {
   const bridge = getBridge();
   if (!bridge) throw new Error('Desktop storage bridge unavailable.');
   return bridge.toggleTask(id);
+}
+
+export async function setTaskCloudSync(id, payload) {
+  const bridge = getBridge();
+  if (!bridge) throw new Error('Desktop storage bridge unavailable.');
+  return bridge.setTaskCloudSync(id, payload);
 }
 
 export async function deleteTask(id) {
@@ -143,6 +149,18 @@ export async function clearHistory() {
   return bridge.clearHistory();
 }
 
+export async function syncCloudReminders() {
+  const bridge = getBridge();
+  if (!bridge) return { ok: false, configured: false, message: 'Cloud sync unavailable outside Electron.' };
+  return bridge.syncCloudReminders();
+}
+
+export async function getCloudStatus() {
+  const bridge = getBridge();
+  if (!bridge) return { configured: false, status: 'unavailable', message: 'Cloud fallback unavailable.' };
+  return bridge.getCloudStatus();
+}
+
 export async function executeCommand(intent, deps = {}) {
   return routeExecuteCommand(intent, {
     openBrowserSearch: deps.openBrowserSearch || openBrowserSearch,
@@ -153,6 +171,7 @@ export async function executeCommand(intent, deps = {}) {
     clearHistory: deps.clearHistory || clearHistory,
     createReminder: deps.createReminder || createReminder,
     listTasks: deps.listTasks || listTasks,
+    completeTask: deps.completeTask || completeTask,
     now: deps.now,
     confirmed: deps.confirmed
   });
