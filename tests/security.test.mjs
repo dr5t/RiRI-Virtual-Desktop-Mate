@@ -16,10 +16,16 @@ const { openBrowserSearch, launchAllowedApp } = require('../src/main/adapters/in
 const { createStore, sanitizeUrl } = require('../src/main/store.js');
 const { isValidCloudEndpoint } = require('../src/main/cloudSync.js');
 const {
+  CLAIM_LEASE_MS,
   createCloudServer,
+  createSqliteCloudDb,
   createJsonCloudDb,
   validateProviderUrl,
-  sendEmailViaResend
+  resolveAndCheckProviderUrl,
+  createRateLimiter,
+  sendEmailViaResend,
+  sendOfficialWhatsapp,
+  runDueReminderSweep
 } = require('../cloud/server.js');
 
 test('URL validation blocks unsafe schemes, hosts, userinfo, ports, fragments, and control chars', () => {
@@ -253,9 +259,20 @@ test('multi-tenant cloud API enforces user isolation, sweep separation, input ch
   assert.equal(completedBody.results.length, 0);
   assert.equal(receivedEmails.length, 1);
 
+  const badHeaderSweep = await fetch(`${baseUrl}/api/sweep`, {
+    method: 'POST',
+    headers: { 'X-Sweep-Secret': 'wrong-sweep', Authorization: `Bearer ${canarySweep}` }
+  });
+  assert.equal(badHeaderSweep.status, 401);
+
   let got429 = false;
   for (let i = 0; i < 45; i += 1) {
-    const res = await fetch(`${baseUrl}/api/tasks`, { headers: { Authorization: `Bearer ${aliceToken}` } });
+    const res = await fetch(`${baseUrl}/api/tasks`, {
+      headers: {
+        Authorization: `Bearer ${aliceToken}`,
+        'X-Forwarded-For': `203.0.113.${i + 1}`
+      }
+    });
     if (res.status === 429) {
       got429 = true;
       break;
@@ -304,6 +321,104 @@ test('SSRF URL guards and header injection defenses block metadata/private targe
     { env: { RESEND_API_KEY: 're_test', EMAIL_FROM: 'DeskMate <noreply@example.com>' } }
   );
   assert.equal(crlfRes.ok, false);
+
+  const rebindBlocked = await resolveAndCheckProviderUrl('https://api.resend.com/emails', {
+    lookupFn: async () => [{ address: '169.254.169.254', family: 4 }]
+  });
+  assert.equal(rebindBlocked.ok, false);
+
+  const rebindV6Blocked = await resolveAndCheckProviderUrl('https://api.resend.com/emails', {
+    lookupFn: async () => [{ address: '::1', family: 6 }]
+  });
+  assert.equal(rebindV6Blocked.ok, false);
+
+  const redirectEmail = await sendEmailViaResend(
+    { to: 'ok@example.com', subject: 'Hi', text: 'Body' },
+    {
+      env: { RESEND_API_KEY: 're_test', EMAIL_FROM: 'DeskMate <noreply@example.com>' },
+      lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
+      fetchFn: async (_url, init) => {
+        assert.equal(init.redirect, 'manual');
+        return { ok: false, status: 302 };
+      }
+    }
+  );
+  assert.equal(redirectEmail.ok, false);
+  assert.match(redirectEmail.error, /redirect/i);
+
+  const redirectWa = await sendOfficialWhatsapp(
+    { to: '+919876543210', templateParams: ['Task', '6:00 PM'] },
+    {
+      env: { WHATSAPP_TOKEN: 'wa_test', WHATSAPP_PHONE_ID: '12345' },
+      lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
+      fetchFn: async (_url, init) => {
+        assert.equal(init.redirect, 'manual');
+        return { ok: false, status: 302 };
+      }
+    }
+  );
+  assert.equal(redirectWa.ok, false);
+  assert.match(redirectWa.error, /redirect/i);
+});
+
+test('rate limiter bounds bucket state and sweep reclaims crashed pending leases once', async () => {
+  const limiter = createRateLimiter({ windowMs: 60_000, maxRequests: 2, maxBuckets: 3 });
+  for (let i = 0; i < 10; i += 1) {
+    limiter.checkLimit(`ip-${i}`);
+  }
+  assert.equal(limiter.size() <= 3, true);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskmate-lease-'));
+  const sqlitePath = path.join(tmpDir, 'lease.sqlite');
+  const db = createSqliteCloudDb(sqlitePath);
+  const t0 = Date.now();
+  const dueIso = new Date(t0 - 1000).toISOString();
+
+  db.upsertSync({
+    ownerId: 'alice',
+    recipient: { email: 'alice@example.com', whatsapp: '', whatsappOptIn: false },
+    tasks: [{ id: 'lease-task-1', title: 'Recover me', dueAt: dueIso, completed: false }]
+  });
+  assert.equal(db.claimDelivery('lease-task-1', 'alice', 'claim:crashed', t0), true);
+
+  let sendCount = 0;
+  const mockFetch = async () => {
+    sendCount += 1;
+    return { ok: true, status: 200 };
+  };
+  const mockEnv = { RESEND_API_KEY: 're_test', EMAIL_FROM: 'DeskMate <noreply@example.com>' };
+  const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
+
+  const midLease = await runDueReminderSweep(db, {
+    nowMs: t0 + 10_000,
+    env: mockEnv,
+    fetchFn: mockFetch,
+    lookupFn: publicLookup
+  });
+  assert.equal(midLease.length, 0);
+  assert.equal(sendCount, 0);
+
+  const expiredLease = await runDueReminderSweep(db, {
+    nowMs: t0 + CLAIM_LEASE_MS + 1000,
+    env: mockEnv,
+    fetchFn: mockFetch,
+    lookupFn: publicLookup
+  });
+  assert.equal(expiredLease.length, 1);
+  assert.equal(expiredLease[0].sent, true);
+  assert.equal(sendCount, 1);
+
+  const afterSent = await runDueReminderSweep(db, {
+    nowMs: t0 + CLAIM_LEASE_MS + 60_000,
+    env: mockEnv,
+    fetchFn: mockFetch,
+    lookupFn: publicLookup
+  });
+  assert.equal(afterSent.length, 0);
+  assert.equal(sendCount, 1);
+
+  db.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
 test('local store and json cloud fallback recover from corruption and reject traversal ids', () => {

@@ -1,10 +1,14 @@
 const crypto = require('node:crypto');
+const dns = require('node:dns');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const path = require('node:path');
 
 const MAX_BODY_BYTES = 65536;
 const MAX_TASKS_PER_USER = 100;
+const CLAIM_LEASE_MS = 120_000;
+const MAX_RATE_LIMIT_BUCKETS = 2048;
 const MIN_DUE_MS = Date.parse('2020-01-01T00:00:00.000Z');
 const MAX_FUTURE_MS = 2 * 366 * 24 * 60 * 60 * 1000;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -62,6 +66,17 @@ function isValidDueIso(dueAt) {
   return true;
 }
 
+function parsePendingClaimMs(sentAt) {
+  if (typeof sentAt !== 'string' || !sentAt.startsWith('pending:')) return Number.NaN;
+  return Number(sentAt.slice(8));
+}
+
+function isClaimAvailable(sentAt, nowMs) {
+  if (!sentAt) return true;
+  const claimMs = parsePendingClaimMs(sentAt);
+  return Number.isFinite(claimMs) && claimMs <= nowMs - CLAIM_LEASE_MS;
+}
+
 function isBlockedHostname(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
   if (!host) return true;
@@ -69,12 +84,13 @@ function isBlockedHostname(hostname) {
     return true;
   }
   if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true;
-  if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.)/.test(host)) {
+  if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|22[4-9]\.|2[3-5]\d\.)/.test(host)) {
     return true;
   }
-  if (host === '::1' || host === '::' || /^(fc|fd|fe80|::ffff:)/i.test(host)) {
+  if (host === '::1' || host === '::' || /^(fc|fd|fe[89ab]|ff|::ffff:)/i.test(host)) {
     return true;
   }
+  if (/^0[0-7]/.test(host) && net.isIP(host) === 0 && /^[0-9.]+$/.test(host)) return true;
   return false;
 }
 
@@ -94,7 +110,7 @@ function validateProviderUrl(rawUrl, { allowLocalTestProvider = false } = {}) {
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (allowLocalTestProvider && (host === '127.0.0.1' || host === 'localhost' || host === '::1')) {
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return { ok: true, url: parsed.toString() };
+      return { ok: true, url: parsed.toString(), host, isLocalTest: true };
     }
     return { ok: false, reason: 'Blocked local provider protocol.' };
   }
@@ -107,7 +123,31 @@ function validateProviderUrl(rawUrl, { allowLocalTestProvider = false } = {}) {
   if (isBlockedHostname(host)) {
     return { ok: false, reason: 'Blocked private or metadata provider host.' };
   }
-  return { ok: true, url: parsed.toString() };
+  return { ok: true, url: parsed.toString(), host, isLocalTest: false };
+}
+
+async function resolveAndCheckProviderUrl(
+  rawUrl,
+  { allowLocalTestProvider = false, lookupFn = dns.promises.lookup } = {}
+) {
+  const checked = validateProviderUrl(rawUrl, { allowLocalTestProvider });
+  if (!checked.ok || checked.isLocalTest || net.isIP(checked.host) !== 0) {
+    return checked;
+  }
+  try {
+    const records = await lookupFn(checked.host, { all: true });
+    if (!Array.isArray(records) || records.length === 0) {
+      return { ok: false, reason: 'Provider hostname did not resolve.' };
+    }
+    for (const rec of records) {
+      if (isBlockedHostname(rec?.address)) {
+        return { ok: false, reason: 'Blocked private or metadata DNS resolution.' };
+      }
+    }
+    return checked;
+  } catch {
+    return { ok: false, reason: 'Provider DNS lookup failed.' };
+  }
 }
 
 function inspectObjectKeys(obj, allowedKeys, label) {
@@ -378,6 +418,7 @@ function createSqliteCloudDb(dbPath) {
           updated_at = excluded.updated_at,
           sent_at = CASE WHEN tasks.due_at IS NOT excluded.due_at THEN NULL ELSE tasks.sent_at END,
           delivery_key = CASE WHEN tasks.due_at IS NOT excluded.due_at THEN NULL ELSE tasks.delivery_key END
+        WHERE tasks.owner_id = excluded.owner_id
       `);
 
       for (const item of incoming) {
@@ -419,7 +460,7 @@ function createSqliteCloudDb(dbPath) {
         SELECT t.*, r.email AS rec_email, r.whatsapp AS rec_whatsapp, r.whatsapp_opt_in AS rec_whatsapp_opt_in
         FROM tasks t
         LEFT JOIN recipients r ON r.owner_id = t.owner_id
-        WHERE t.completed = 0 AND t.due_at IS NOT NULL AND t.sent_at IS NULL
+        WHERE t.completed = 0 AND t.due_at IS NOT NULL AND (t.sent_at IS NULL OR t.sent_at LIKE 'pending:%')
       `).all();
       return rows
         .map((row) => ({
@@ -432,13 +473,15 @@ function createSqliteCloudDb(dbPath) {
         }))
         .filter((task) => {
           const dueMs = Date.parse(task.dueAt);
-          return Number.isFinite(dueMs) && dueMs <= nowMs;
+          return Number.isFinite(dueMs) && dueMs <= nowMs && isClaimAvailable(task.sentAt, nowMs);
         });
     },
-    claimDelivery(id, ownerId, claimKey) {
-      const res = db.prepare(
-        'UPDATE tasks SET sent_at = ?, delivery_key = ? WHERE id = ? AND owner_id = ? AND completed = 0 AND sent_at IS NULL'
-      ).run('pending', claimKey, id, ownerId);
+    claimDelivery(id, ownerId, claimKey, nowMs = Date.now()) {
+      const res = db.prepare(`
+        UPDATE tasks SET sent_at = ?, delivery_key = ?
+        WHERE id = ? AND owner_id = ? AND completed = 0
+          AND (sent_at IS NULL OR (sent_at LIKE 'pending:%' AND CAST(substr(sent_at, 9) AS INTEGER) <= ?))
+      `).run(`pending:${nowMs}`, claimKey, id, ownerId, nowMs - CLAIM_LEASE_MS);
       return Number(res?.changes || 0) === 1;
     },
     finalizeDelivery(id, ownerId, claimKey, sentAt, deliveryKey) {
@@ -573,17 +616,17 @@ function createJsonCloudDb(dbPath) {
     listDuePending(nowMs) {
       const data = readAll();
       return data.tasks
-        .filter((t) => !t.completed && !t.sentAt && t.dueAt && Date.parse(t.dueAt) <= nowMs)
+        .filter((t) => !t.completed && isClaimAvailable(t.sentAt, nowMs) && t.dueAt && Date.parse(t.dueAt) <= nowMs)
         .map((t) => ({
           ...t,
           recipient: data.recipients[t.ownerId] || { email: '', whatsapp: '', whatsappOptIn: false }
         }));
     },
-    claimDelivery(id, ownerId, claimKey) {
+    claimDelivery(id, ownerId, claimKey, nowMs = Date.now()) {
       const data = readAll();
       const task = data.tasks.find((t) => t.id === id && t.ownerId === ownerId);
-      if (!task || task.completed || task.sentAt) return false;
-      task.sentAt = 'pending';
+      if (!task || task.completed || !isClaimAvailable(task.sentAt, nowMs)) return false;
+      task.sentAt = `pending:${nowMs}`;
       task.deliveryKey = claimKey;
       writeAll(data);
       return true;
@@ -617,7 +660,7 @@ function createCloudDb(dbPath) {
 
 async function sendEmailViaResend(
   { to, subject, text },
-  { env = process.env, fetchFn = globalThis.fetch, allowLocalTestProvider = false } = {}
+  { env = process.env, fetchFn = globalThis.fetch, lookupFn = dns.promises.lookup, allowLocalTestProvider = false } = {}
 ) {
   const apiKey = env.RESEND_API_KEY;
   const from = env.EMAIL_FROM || 'DeskMate <reminders@example.com>';
@@ -626,7 +669,7 @@ async function sendEmailViaResend(
   if (!isValidEmailAddress(to) || hasHeaderBreak(from) || hasHeaderBreak(subject)) {
     return { ok: false, error: 'Rejected unsafe email header content.' };
   }
-  const urlCheck = validateProviderUrl(rawEndpoint, { allowLocalTestProvider });
+  const urlCheck = await resolveAndCheckProviderUrl(rawEndpoint, { allowLocalTestProvider, lookupFn });
   if (!urlCheck.ok) {
     return { ok: false, error: urlCheck.reason };
   }
@@ -636,6 +679,7 @@ async function sendEmailViaResend(
   try {
     const res = await fetchFn(urlCheck.url, {
       method: 'POST',
+      redirect: 'manual',
       signal: controller.signal,
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -643,6 +687,9 @@ async function sendEmailViaResend(
       },
       body: JSON.stringify({ from, to: [to], subject, text })
     });
+    if (res.status >= 300 && res.status < 400) {
+      return { ok: false, status: res.status, error: 'Blocked provider redirect.' };
+    }
     if (!res.ok) {
       return { ok: false, status: res.status, error: `Email API HTTP ${res.status}` };
     }
@@ -656,7 +703,7 @@ async function sendEmailViaResend(
 
 async function sendOfficialWhatsapp(
   { to, templateParams },
-  { env = process.env, fetchFn = globalThis.fetch, allowLocalTestProvider = false } = {}
+  { env = process.env, fetchFn = globalThis.fetch, lookupFn = dns.promises.lookup, allowLocalTestProvider = false } = {}
 ) {
   const token = env.WHATSAPP_TOKEN;
   const phoneId = env.WHATSAPP_PHONE_ID;
@@ -668,8 +715,9 @@ async function sendOfficialWhatsapp(
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(String(phoneId)) || !isValidWhatsappNumber(to)) {
     return { ok: false, error: 'Invalid WhatsApp phone configuration.' };
   }
-  const urlCheck = validateProviderUrl(`${baseGraphUrl.replace(/\/$/, '')}/v21.0/${phoneId}/messages`, {
-    allowLocalTestProvider
+  const urlCheck = await resolveAndCheckProviderUrl(`${baseGraphUrl.replace(/\/$/, '')}/v21.0/${phoneId}/messages`, {
+    allowLocalTestProvider,
+    lookupFn
   });
   if (!urlCheck.ok) {
     return { ok: false, error: urlCheck.reason };
@@ -680,6 +728,7 @@ async function sendOfficialWhatsapp(
   try {
     const res = await fetchFn(urlCheck.url, {
       method: 'POST',
+      redirect: 'manual',
       signal: controller.signal,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -701,6 +750,9 @@ async function sendOfficialWhatsapp(
         }
       })
     });
+    if (res.status >= 300 && res.status < 400) {
+      return { ok: false, status: res.status, error: 'Blocked provider redirect.' };
+    }
     if (!res.ok) {
       return { ok: false, status: res.status, error: `WhatsApp API HTTP ${res.status}` };
     }
@@ -714,7 +766,7 @@ async function sendOfficialWhatsapp(
 
 async function runDueReminderSweep(
   db,
-  { nowMs = Date.now(), env = process.env, fetchFn = globalThis.fetch, allowLocalTestProvider = false } = {}
+  { nowMs = Date.now(), env = process.env, fetchFn = globalThis.fetch, lookupFn = dns.promises.lookup, allowLocalTestProvider = false } = {}
 ) {
   const dueTasks = db.listDuePending(nowMs);
   const results = [];
@@ -724,7 +776,7 @@ async function runDueReminderSweep(
     const recipient = task.recipient || db.getRecipient(ownerId);
     const deliveryKey = `${task.id}:${task.dueAt}`;
     const claimKey = `claim:${crypto.randomUUID()}`;
-    if (!db.claimDelivery(task.id, ownerId, claimKey)) continue;
+    if (!db.claimDelivery(task.id, ownerId, claimKey, nowMs)) continue;
 
     const channels = [];
     let anySent = false;
@@ -736,7 +788,7 @@ async function runDueReminderSweep(
           subject: `DeskMate reminder: ${task.title}`,
           text: `Reminder due: ${task.title}\nScheduled time: ${task.dueAt}\n`
         },
-        { env, fetchFn, allowLocalTestProvider }
+        { env, fetchFn, lookupFn, allowLocalTestProvider }
       );
       channels.push({ channel: 'email', ...emailRes });
       if (emailRes.ok) anySent = true;
@@ -748,7 +800,7 @@ async function runDueReminderSweep(
           to: recipient.whatsapp,
           templateParams: [task.title, task.dueAt]
         },
-        { env, fetchFn, allowLocalTestProvider }
+        { env, fetchFn, lookupFn, allowLocalTestProvider }
       );
       channels.push({ channel: 'whatsapp', ...waRes });
       if (waRes.ok) anySent = true;
@@ -827,18 +879,32 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function createRateLimiter({ windowMs = 60_000, maxRequests = 60 } = {}) {
+function createRateLimiter({ windowMs = 60_000, maxRequests = 60, maxBuckets = MAX_RATE_LIMIT_BUCKETS } = {}) {
   const buckets = new Map();
-  return function checkLimit(key) {
-    const now = Date.now();
-    const list = (buckets.get(key) || []).filter((ts) => now - ts < windowMs);
-    if (list.length >= maxRequests) {
+  return {
+    checkLimit(key) {
+      const now = Date.now();
+      if (!buckets.has(key) && buckets.size >= maxBuckets) {
+        for (const [k, timestamps] of buckets) {
+          if (timestamps.every((ts) => now - ts >= windowMs)) buckets.delete(k);
+        }
+        if (buckets.size >= maxBuckets) {
+          const oldestKey = buckets.keys().next().value;
+          if (oldestKey !== undefined) buckets.delete(oldestKey);
+        }
+      }
+      const list = (buckets.get(key) || []).filter((ts) => now - ts < windowMs);
+      if (list.length >= maxRequests) {
+        buckets.set(key, list);
+        return false;
+      }
+      list.push(now);
       buckets.set(key, list);
-      return false;
+      return true;
+    },
+    size() {
+      return buckets.size;
     }
-    list.push(now);
-    buckets.set(key, list);
-    return true;
   };
 }
 
@@ -849,14 +915,20 @@ function createCloudServer({
   userTokens,
   env = process.env,
   fetchFn = globalThis.fetch,
+  lookupFn = dns.promises.lookup,
   allowLocalTestProvider = false,
   rateLimitMax = 60,
-  rateLimitWindowMs = 60_000
+  rateLimitWindowMs = 60_000,
+  rateLimitMaxBuckets = MAX_RATE_LIMIT_BUCKETS
 } = {}) {
   const db = createCloudDb(dbPath);
   const tokens = buildTokenDirectory({ secret, env, userTokens });
   const effectiveSweepSecret = sweepSecret !== undefined ? String(sweepSecret || '') : String(env.DESKMATE_SWEEP_SECRET || '');
-  const allowRequests = createRateLimiter({ windowMs: rateLimitWindowMs, maxRequests: rateLimitMax });
+  const rateLimiter = createRateLimiter({
+    windowMs: rateLimitWindowMs,
+    maxRequests: rateLimitMax,
+    maxBuckets: rateLimitMaxBuckets
+  });
 
   function authenticateUser(req) {
     if (tokens.length === 0) return { configured: false, ownerId: null, present: false };
@@ -877,7 +949,10 @@ function createCloudServer({
     if (!effectiveSweepSecret) {
       return { status: 503, error: 'DESKMATE_SWEEP_SECRET is not configured on this server.' };
     }
-    const token = resolveBearerToken(req, 'x-sweep-secret') || resolveBearerToken(req);
+    const token =
+      req.headers['x-sweep-secret'] !== undefined
+        ? resolveBearerToken(req, 'x-sweep-secret')
+        : resolveBearerToken(req);
     if (!token) return { status: 401, error: 'Unauthorized.' };
     if (timingSafeTokenEqual(token, effectiveSweepSecret)) return { status: 200 };
     const matchesUser = tokens.some((entry) => timingSafeTokenEqual(token, entry.token));
@@ -898,7 +973,7 @@ function createCloudServer({
       });
     }
 
-    if (!allowRequests(clientIp)) {
+    if (!rateLimiter.checkLimit(clientIp)) {
       return sendJson(res, 429, { ok: false, error: 'Rate limit exceeded. Try again shortly.' });
     }
 
@@ -907,7 +982,7 @@ function createCloudServer({
       if (auth.status !== 200) {
         return sendJson(res, auth.status, { ok: false, error: auth.error });
       }
-      const results = await runDueReminderSweep(db, { env, fetchFn, allowLocalTestProvider });
+      const results = await runDueReminderSweep(db, { env, fetchFn, lookupFn, allowLocalTestProvider });
       return sendJson(res, 200, { ok: true, results });
     }
 
@@ -1003,10 +1078,13 @@ if (require.main === module) {
 }
 
 module.exports = {
+  CLAIM_LEASE_MS,
   createCloudDb,
   createSqliteCloudDb,
   createJsonCloudDb,
   validateProviderUrl,
+  resolveAndCheckProviderUrl,
+  createRateLimiter,
   isValidEmailAddress,
   isValidWhatsappNumber,
   isValidTaskId,

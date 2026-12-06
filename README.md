@@ -68,12 +68,13 @@ flowchart LR
 
 | Component | Technology | Confirmed Purpose |
 | --- | --- | --- |
-| Desktop Shell | Electron (`^35.1.5`) | Main process, menu bar tray, `powerMonitor`, sandboxed BrowserWindow |
-| Native Offline Speech | `sherpa-onnx-node` (`^2.0.3`) + Silero VAD + Whisper ONNX (`base` / `small` int8) | Local 16 kHz VAD segmentation, `"Hey RiRI"` wake check, Hindi/Hinglish/English STT |
-| Frontend UI | Vanilla HTML / CSS / ES Modules | Editorial desk UI, audio worklet/script streaming, rule-based command parser, Web Speech TTS |
-| OS Integration | `node:child_process` (`execFile`, `shell: false`) | Allowlisted macOS (`darwin.js`), Windows (`win32.js`), Linux (`linux.js`) app/browser/media adapters |
-| Cloud Persistence | Node.js `http` + built-in `node:sqlite` (JSON fallback) | Always-on multi-tenant task sync and duplicate-safe reminder sweep |
-| Packaging & Tests | `electron-builder` (`^26.0.12`), `node --test` | Unpacked desktop builds in `dist/` and automated unit/security regression tests |
+| Desktop Shell | <img src="assets/logos/electron.svg" width="16" height="16" alt="Electron logo"> Electron (`^35.1.5`) | Main process, menu bar tray, `powerMonitor`, sandboxed BrowserWindow |
+| Native Offline Speech | <img src="assets/logos/onnx.svg" width="16" height="16" alt="ONNX logo"> `sherpa-onnx-node` (`^2.0.3`) + Silero VAD + Whisper ONNX (`base` / `small` int8) | Local 16 kHz VAD segmentation, `"Hey RiRI"` wake check, Hindi/Hinglish/English STT |
+| Frontend UI | <img src="assets/logos/javascript.svg" width="16" height="16" alt="JavaScript logo"> Vanilla HTML / CSS / ES Modules | Editorial desk UI, audio worklet/script streaming, rule-based command parser, Web Speech TTS |
+| OS Integration | <img src="assets/logos/nodedotjs.svg" width="16" height="16" alt="Node.js logo"> Node.js `child_process` (`execFile`, `shell: false`) | Allowlisted macOS (`darwin.js`), Windows (`win32.js`), Linux (`linux.js`) app/browser/media adapters |
+| Cloud Persistence | <img src="assets/logos/nodedotjs.svg" width="16" height="16" alt="Node.js logo"> Node.js `http` + <img src="assets/logos/sqlite.svg" width="16" height="16" alt="SQLite logo"> built-in `node:sqlite` (JSON fallback) | Always-on multi-tenant task sync and duplicate-safe reminder sweep |
+| Cloud Delivery (Optional) | <img src="assets/logos/resend.svg" width="16" height="16" alt="Resend logo"> Resend API & <img src="assets/logos/whatsapp.svg" width="16" height="16" alt="WhatsApp logo"> Official WhatsApp Cloud API | Off-PC email first and optional opted-in Meta utility templates |
+| Packaging & Tests | <img src="assets/logos/nodedotjs.svg" width="16" height="16" alt="Node.js logo"> `electron-builder` (`^26.0.12`), `node --test` | Unpacked desktop builds in `dist/` and automated unit/security regression tests |
 
 ---
 
@@ -131,7 +132,7 @@ Source-confirmed controls currently implemented:
 - **Microphone & Speech Pipeline**: 16 kHz PCM frames remain in memory inside `Float32Array` buffers cleared on stop/finish; DeskMate never writes raw audio files to disk and never uploads microphone audio. Wake detection uses Silero VAD + Whisper `en` regex matching rather than a custom-trained wake model, and command STT uses stock multilingual Whisper ONNX rather than custom Hindi/Hinglish training.
 - **Electron Renderer & IPC Isolation**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `webviewTag: false`, popup denial (`setWindowOpenHandler`), navigation/redirect blocking, strict CSP (`object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'self'`), main-frame exact-URL sender verification (`isTrustedSender`), and redacted IPC error messages.
 - **Safe Command & URL Execution**: Typed, voice, and optional LLM outputs pass strict schema validation (`validateIntent`) before execution. Browser searches enforce HTTPS allowlisted hosts/paths (`www.youtube.com/results`, `www.google.com/search`) without userinfo, ports, fragments, or control characters. App/media execution uses static per-OS allowlists and `execFile(..., { shell: false })`.
-- **Cloud API Isolation & Hardening**: Multi-tenant `owner_id` scoping (`403` on cross-owner sync/complete/delete), constant-time token matching (`timingSafeEqual` over SHA-256 digests), dedicated `DESKMATE_SWEEP_SECRET`, strict JSON allowlists blocking prototype/mass-assignment keys and CRLF headers, 64 KB body cap (`413`), sliding-window rate limiting (`429`), SSRF checks (`validateProviderUrl`) on upstream email/WhatsApp URLs, and atomic delivery claiming.
+- **Cloud API Isolation & Hardening**: Multi-tenant `owner_id` scoping (`403` on cross-owner sync/complete/delete), constant-time token matching (`timingSafeEqual` over SHA-256 digests), dedicated `DESKMATE_SWEEP_SECRET`, strict JSON allowlists blocking prototype/mass-assignment keys and CRLF headers, 64 KB body cap (`413`), bounded socket-IP rate limiting (`429`, ignoring `X-Forwarded-For` / `Forwarded`), SSRF checks (`validateProviderUrl` + `resolveAndCheckProviderUrl` DNS verification and `redirect: 'manual'` blocking `3xx` redirects), and timestamped atomic delivery claiming with a 120s stale-lease recovery.
 
 Automated unit and security regression suites (`tests/deskmate.test.mjs`, `tests/security.test.mjs`) run locally, but DeskMate has **not** undergone an independent third-party security audit or penetration test and should not be labeled production-hardened.
 
@@ -181,7 +182,7 @@ EMAIL_FROM="DeskMate <reminders@your-domain.example>"
 
 ### ![License](assets/icons/license.svg) License
 
-DeskMate source code is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Shaurya Tiwari`). DeskMate's MIT license applies only to repository source files created for DeskMate; third-party npm packages (`electron`, `sherpa-onnx-node`, `electron-builder`) and downloaded Silero VAD / Whisper ONNX model weights remain subject to their respective upstream licenses.
+DeskMate source code is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Shaurya Tiwari`). DeskMate's MIT license applies only to repository source files created for DeskMate; third-party npm packages (`electron`, `sherpa-onnx-node`, `electron-builder`) and downloaded Silero VAD / Whisper ONNX model weights remain subject to their respective upstream licenses. Technology brand SVGs in `assets/logos/` (`electron.svg`, `nodedotjs.svg`, `sqlite.svg`, `onnx.svg`, `javascript.svg`, `resend.svg`, `whatsapp.svg`) are sourced from Simple Icons (CC0 1.0 Public Domain); trademarks belong to their respective owners.
 
 ---
 
@@ -192,6 +193,7 @@ Virtual Desktop Mate/
 ├── assets/
 │   ├── deskmate-logo.svg         Original radio-desk wordmark SVG
 │   ├── icons/                    Custom SVG section icons
+│   ├── logos/                    Local Simple Icons SVGs for Tech Stack
 │   └── tray/                     Menu bar / tray PNG icons
 ├── cloud/server.js               Authenticated multi-tenant SQLite reminder server
 ├── scripts/setup-models.js       Downloads Silero VAD + Whisper Base & Small ONNX models
