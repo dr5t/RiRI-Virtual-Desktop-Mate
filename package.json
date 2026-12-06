@@ -34,6 +34,7 @@
       "package.json"
     ],
     "mac": {
+      "icon": "assets/icon.png",
       "category": "public.app-category.productivity",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "DeskMate uses the microphone only when you enable Push to Talk or Hands-Free Wake ('Hey RiRI'). Raw audio is never saved or uploaded."
@@ -43,11 +44,13 @@
       ]
     },
     "win": {
+      "icon": "assets/icon.png",
       "target": [
         "dir"
       ]
     },
     "linux": {
+      "icon": "assets/icon.png",
       "category": "Utility",
       "target": [
         "dir"

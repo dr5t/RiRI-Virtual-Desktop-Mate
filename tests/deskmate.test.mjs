@@ -14,7 +14,11 @@ import {
   speakResponse,
   startListening,
   matchesWakePhrase,
-  extractPostWakeCommand
+  extractPostWakeCommand,
+  isStopConversationPhrase,
+  detectLocalOllama,
+  proposeIntentWithLLM,
+  validateLlmEndpoint
 } from '../src/renderer/assistant.mjs';
 import { parseDueTimeIST, formatTimeIST } from '../src/renderer/services/time.mjs';
 import { detectLanguage, pickVoiceForLanguage } from '../src/renderer/services/tts.mjs';
@@ -302,4 +306,60 @@ test('cloud server requires secret auth, secures /api/sweep, prevents duplicate 
 test('styles.css respects prefers-reduced-motion', () => {
   const css = fs.readFileSync(path.join(process.cwd(), 'src/renderer/styles.css'), 'utf8');
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+});
+
+test('reminder snooze, dismissal, follow-up stop phrases, and LLM chat fallback behave reliably', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskmate-remind-'));
+  const storePath = path.join(tmpDir, 'desktop.json');
+  const store = createStore(storePath);
+
+  const overdueIso = new Date(Date.now() - 120_000).toISOString();
+  const created = store.createTask({ title: 'Submit OS lab', dueAt: overdueIso });
+  store.markTaskReminded(created.task.id);
+
+  const dismissed = store.dismissTaskReminder(created.task.id);
+  assert.equal(dismissed.task.dismissed, true);
+  assert.equal(dismissed.task.reminded, true);
+
+  const snoozed = store.snoozeTask(created.task.id, 10);
+  assert.equal(snoozed.task.dismissed, false);
+  assert.equal(snoozed.task.reminded, false);
+  assert.ok(Date.parse(snoozed.task.dueAt) > Date.now() + 8 * 60_000);
+  assert.throws(() => store.snoozeTask(created.task.id, 0), /Snooze minutes/);
+
+  const reloaded = createStore(storePath).loadState();
+  assert.equal(reloaded.tasks.length, 1);
+  assert.equal(reloaded.tasks[0].dueAt, snoozed.task.dueAt);
+
+  assert.equal(isStopConversationPhrase("That's all."), true);
+  assert.equal(isStopConversationPhrase('Hey RiRI, stop'), true);
+  assert.equal(isStopConversationPhrase('Bas ho gaya'), true);
+  assert.equal(isStopConversationPhrase('Open Calculator'), false);
+
+  const chatRes = await executeCommand(validateIntent({ type: 'chat_reply', reply: 'Here is a short answer.' }));
+  assert.equal(chatRes.ok, true);
+  assert.equal(chatRes.intent, 'chat_reply');
+  assert.equal(chatRes.speakText, 'Here is a short answer.');
+
+  assert.equal(validateLlmEndpoint('http://127.0.0.1:11434/api/generate').isLocal, true);
+  assert.equal(validateLlmEndpoint('http://example.com/api/generate'), null);
+  const ollamaInfo = await detectLocalOllama({
+    endpoint: 'http://127.0.0.1:11434/api/generate',
+    fetchFn: async () => ({ ok: true, json: async () => ({ models: [{ name: 'llama3.2:3b' }] }) })
+  });
+  assert.equal(ollamaInfo.detected, true);
+  assert.deepEqual(ollamaInfo.models, ['llama3.2:3b']);
+
+  const llmChat = await proposeIntentWithLLM(
+    'What is normalization?',
+    { llmEnabled: true, llmEndpoint: 'http://127.0.0.1:11434/api/generate', llmModel: 'llama3.2:3b' },
+    { fetchFn: async () => ({ ok: true, json: async () => ({ response: '{"type":"chat_reply","reply":"Normalization reduces redundancy."}' }) }) }
+  );
+  assert.equal(llmChat.type, 'chat_reply');
+  assert.equal(llmChat.reply, 'Normalization reduces redundancy.');
+
+  const html = fs.readFileSync(path.join(process.cwd(), 'src/renderer/index.html'), 'utf8');
+  assert.equal(/lucide/i.test(html), false);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });

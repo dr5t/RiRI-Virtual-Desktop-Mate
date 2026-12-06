@@ -1,12 +1,13 @@
 import { captureOneCommand } from './services/stt.mjs';
 import { speakResponse as ttsSpeak, speakAndWait, getSpeechVoiceCapabilities } from './services/tts.mjs';
-import { playListeningCue } from './services/audioCue.mjs';
+import { playListeningCue, playDeactivationCue } from './services/audioCue.mjs';
 import { createWakeWordController, matchesWakePhrase, extractPostWakeCommand } from './services/wakeWord.mjs';
-import { proposeIntentWithLLM } from './services/llm.mjs';
+import { proposeIntentWithLLM, detectLocalOllama, validateLlmEndpoint } from './services/llm.mjs';
 import { formatClockIST, formatTimeIST } from './services/time.mjs';
 import {
   parseCommand,
   validateIntent,
+  isStopConversationPhrase,
   executeCommand as routeExecuteCommand,
   parseDueTime,
   formatDueTime
@@ -29,10 +30,14 @@ export {
   speakAndWait,
   getSpeechVoiceCapabilities,
   playListeningCue,
+  playDeactivationCue,
   createWakeWordController,
   matchesWakePhrase,
   extractPostWakeCommand,
-  proposeIntentWithLLM
+  isStopConversationPhrase,
+  proposeIntentWithLLM,
+  detectLocalOllama,
+  validateLlmEndpoint
 };
 
 export function startListening(options = {}) {
@@ -129,6 +134,18 @@ export async function deleteTask(id) {
   const bridge = getBridge();
   if (!bridge) throw new Error('Desktop storage bridge unavailable.');
   return bridge.deleteTask(id);
+}
+
+export async function dismissTaskReminder(id) {
+  const bridge = getBridge();
+  if (!bridge) throw new Error('Desktop storage bridge unavailable.');
+  return bridge.dismissTaskReminder(id);
+}
+
+export async function snoozeTask(id, minutes = 10) {
+  const bridge = getBridge();
+  if (!bridge) throw new Error('Desktop storage bridge unavailable.');
+  return bridge.snoozeTask(id, minutes);
 }
 
 export async function saveSettings(settings) {

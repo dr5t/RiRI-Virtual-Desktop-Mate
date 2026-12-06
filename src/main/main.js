@@ -149,6 +149,16 @@ function refreshTrayMenu() {
     },
     { type: 'separator' },
     {
+      label: 'Push to Talk / Listen',
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+        sendTrayAction({ type: 'start-voice' });
+      }
+    },
+    {
       label: 'Hands-Free Wake ("Hey RiRI")',
       type: 'checkbox',
       checked: Boolean(current.handsFreeWake),
@@ -165,6 +175,12 @@ function refreshTrayMenu() {
       type: 'checkbox',
       checked: Boolean(current.spokenReplies),
       click: () => sendTrayAction({ type: 'toggle-spoken' })
+    },
+    {
+      label: 'Sound Cues',
+      type: 'checkbox',
+      checked: current.soundCues !== false,
+      click: () => sendTrayAction({ type: 'toggle-cues' })
     },
     {
       label: 'Start with Computer (Tray)',
@@ -245,6 +261,14 @@ function registerHandlers() {
 
   ipcMain.handle('deskmate:delete-task', safeIpc((_e, id) => store.deleteTask(id)));
   ipcMain.handle('deskmate:mark-task-reminded', safeIpc((_e, id) => store.markTaskReminded(id)));
+  ipcMain.handle('deskmate:dismiss-task', safeIpc((_e, id) => store.dismissTaskReminder(id)));
+  ipcMain.handle('deskmate:snooze-task', safeIpc(async (_e, id, minutes) => {
+    const res = store.snoozeTask(id, minutes);
+    if (res.task.cloudSync && store.loadState().settings.cloudEnabled) {
+      await syncCloudReminders(store);
+    }
+    return { task: res.task, tasks: store.loadState().tasks };
+  }));
 
   ipcMain.handle('deskmate:save-settings', safeIpc((_e, settings) => {
     const updated = store.saveSettings(settings);
@@ -358,6 +382,7 @@ function createWindow({ show = true } = {}) {
     height: 760,
     minWidth: 720,
     minHeight: 560,
+    icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
     backgroundColor: '#F4EFE4',
     title: 'DeskMate — Voice Desk',
     webPreferences: {

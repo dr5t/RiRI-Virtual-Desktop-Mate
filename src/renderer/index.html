@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https:;">
   <title>DeskMate — Voice Desk</title>
+  <link rel="icon" type="image/svg+xml" href="../../assets/deskmate-mark.svg">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <div class="app-shell">
     <header class="console-topbar">
       <div class="brand-cluster">
-        <span class="brand-badge" aria-hidden="true">DM</span>
+        <img class="brand-badge" src="../../assets/deskmate-mark.svg" alt="DeskMate" width="34" height="34">
         <div class="brand-titles">
           <h1 class="brand-name">DeskMate</h1>
           <p class="brand-sub">EDITORIAL VOICE DESK // ASIA/KOLKATA</p>
@@ -19,11 +20,11 @@
       </div>
 
       <nav class="desk-nav" aria-label="Workspace sections">
-        <button type="button" class="nav-tab is-active" data-view="desk">Desk</button>
-        <button type="button" class="nav-tab" data-view="tasks">Tasks <span class="nav-count" id="nav-task-count">0</span></button>
-        <button type="button" class="nav-tab" data-view="notes">Notes <span class="nav-count" id="nav-note-count">0</span></button>
-        <button type="button" class="nav-tab" data-view="history">Log <span class="nav-count" id="nav-log-count">0</span></button>
-        <button type="button" class="nav-tab" data-view="setup">Setup</button>
+        <button type="button" class="nav-tab is-active" data-view="desk"><span class="btn-icon" data-tabler="bolt"></span>Desk</button>
+        <button type="button" class="nav-tab" data-view="tasks"><span class="btn-icon" data-tabler="list-check"></span>Tasks <span class="nav-count" id="nav-task-count">0</span></button>
+        <button type="button" class="nav-tab" data-view="notes"><span class="btn-icon" data-tabler="note"></span>Notes <span class="nav-count" id="nav-note-count">0</span></button>
+        <button type="button" class="nav-tab" data-view="history"><span class="btn-icon" data-tabler="history"></span>Log <span class="nav-count" id="nav-log-count">0</span></button>
+        <button type="button" class="nav-tab" data-view="setup"><span class="btn-icon" data-tabler="settings"></span>Setup</button>
       </nav>
 
       <div class="topbar-controls">
@@ -41,10 +42,24 @@
           title="Toggle spoken replies"
         >
           <span class="led-dot" aria-hidden="true"></span>
+          <span class="btn-icon" data-tabler="volume"></span>
           <span>Spoken: <strong id="spoken-state">ON</strong></span>
         </button>
 
-        <button type="button" id="help-toggle" class="icon-btn" aria-expanded="false">Help</button>
+        <button
+          type="button"
+          id="cues-toggle"
+          class="switch-btn is-on"
+          role="switch"
+          aria-checked="true"
+          title="Toggle activation and deactivation cues"
+        >
+          <span class="led-dot" aria-hidden="true"></span>
+          <span class="btn-icon" data-tabler="bell"></span>
+          <span>Cues: <strong id="cues-state">ON</strong></span>
+        </button>
+
+        <button type="button" id="help-toggle" class="icon-btn" aria-expanded="false"><span class="btn-icon" data-tabler="help"></span>Help</button>
       </div>
     </header>
 
@@ -52,7 +67,7 @@
       <section class="console-deck" aria-label="Voice and command console">
         <div class="deck-header">
           <div class="signal-strip">
-            <span class="status-pill" id="console-mode-pill">READY</span>
+            <span class="status-pill is-asleep" id="console-mode-pill">ASLEEP</span>
             <span class="station-tag" id="platform-tag">LOCAL CONSOLE // NO AUDIO SAVED</span>
           </div>
           <div class="equalizer" id="equalizer" aria-hidden="true">
@@ -104,14 +119,7 @@
         <div class="deck-core">
           <button type="button" id="mic-button" class="mic-trigger" aria-pressed="false">
             <span class="mic-ring" aria-hidden="true"></span>
-            <span class="mic-icon-wrap" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-                <rect x="8.5" y="2.5" width="7" height="11" rx="3.5" fill="currentColor"/>
-                <path d="M5 12.5C5 16.37 8.13 19.5 12 19.5C15.87 19.5 19 16.37 19 12.5" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
-                <line x1="12" y1="19.5" x2="12" y2="22" stroke="currentColor" stroke-width="2"/>
-                <line x1="8.5" y1="22" x2="15.5" y2="22" stroke="currentColor" stroke-width="2"/>
-              </svg>
-            </span>
+            <span class="mic-icon-wrap" id="mic-icon-wrap" aria-hidden="true"><span class="btn-icon" data-tabler="microphone" data-size="22"></span></span>
             <span class="mic-text" id="mic-label">Push to Talk</span>
           </button>
 
@@ -126,6 +134,10 @@
                 <span id="status-message">Console ready. Typed commands work anytime.</span>
               </div>
               <div class="banner-actions">
+                <button type="button" id="stop-convo-btn" class="small-btn" hidden>End Voice</button>
+                <button type="button" id="due-complete-btn" class="small-btn primary-btn" hidden>Complete</button>
+                <button type="button" id="due-snooze-btn" class="small-btn" hidden>Snooze 10m</button>
+                <button type="button" id="due-dismiss-btn" class="small-btn" hidden>Dismiss</button>
                 <button type="button" id="confirm-action-btn" class="small-btn primary-btn" hidden>Confirm</button>
                 <button type="button" id="cancel-action-btn" class="small-btn" hidden>Cancel</button>
                 <button type="button" id="fallback-browser-btn" class="fallback-btn" hidden>Open in Default Browser</button>
@@ -303,6 +315,17 @@
                 </div>
                 <span class="count-tag" id="tray-badge">TRAY ON</span>
               </div>
+              <div class="setup-row">
+                <div>
+                  <label for="followup-timeout-select"><strong>Follow-up Conversation</strong></label>
+                  <p class="hint-text">Keep listening briefly after voice replies until you say “stop” or “that’s all”.</p>
+                </div>
+                <select id="followup-timeout-select" class="lang-select">
+                  <option value="0">Off (1 turn)</option>
+                  <option value="8">8s follow-up</option>
+                  <option value="15">15s follow-up</option>
+                </select>
+              </div>
               <div class="setup-subblock">
                 <span class="field-label">Preferred Browser</span>
                 <div class="browser-pills" id="browser-pills" role="group" aria-label="Preferred browser"></div>
@@ -347,21 +370,26 @@
             </div>
 
             <div class="setup-box">
-              <h3>Optional Local LLM Fallback</h3>
-              <p class="hint-text">Off by default. Unrecognized queries can ask local Ollama for a JSON intent, validated strictly before running.</p>
+              <h3>Assistant Chat &amp; Intent LLM</h3>
+              <p class="hint-text" id="llm-status-hint">Off by default. Prefers a local Ollama endpoint; external providers only run when explicitly configured (typed/transcribed text only, never raw audio).</p>
               <form id="llm-form" class="llm-form">
                 <div class="setup-row">
-                  <label for="llm-toggle"><strong>Enable Local LLM</strong></label>
+                  <label for="llm-toggle"><strong>Enable LLM Chat / Fallback</strong></label>
                   <button type="button" id="llm-toggle" class="switch-btn" role="switch" aria-checked="false">
                     <span class="led-dot" aria-hidden="true"></span>
                     <span id="llm-state-label">OFF</span>
                   </button>
                 </div>
-                <label class="field-label" for="llm-endpoint-input">Endpoint</label>
+                <label class="field-label" for="llm-endpoint-input">Endpoint (Local Ollama or HTTPS Chat Completions)</label>
                 <input id="llm-endpoint-input" type="url" placeholder="http://127.0.0.1:11434/api/generate">
                 <label class="field-label" for="llm-model-input">Model</label>
                 <input id="llm-model-input" type="text" placeholder="llama3.2:3b">
-                <button type="submit" class="small-btn primary-btn">Save LLM Settings</button>
+                <label class="field-label" for="llm-apikey-input">Optional API Key (Session memory only)</label>
+                <input id="llm-apikey-input" type="password" placeholder="Blank for local Ollama">
+                <div class="banner-actions">
+                  <button type="submit" class="small-btn primary-btn">Save LLM Settings</button>
+                  <button type="button" id="llm-detect-btn" class="small-btn">Detect Local Ollama</button>
+                </div>
               </form>
             </div>
           </div>

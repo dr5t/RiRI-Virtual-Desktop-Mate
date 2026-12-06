@@ -347,18 +347,28 @@ test('SSRF URL guards and header injection defenses block metadata/private targe
   assert.match(redirectEmail.error, /redirect/i);
 
   const redirectWa = await sendOfficialWhatsapp(
-    { to: '+919876543210', templateParams: ['Task', '6:00 PM'] },
+    { to: '+919876543210', templateParams: ['Task', '6:00 PM'], deliveryKey: 'wa-1:due' },
     {
       env: { WHATSAPP_TOKEN: 'wa_test', WHATSAPP_PHONE_ID: '12345' },
       lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
       fetchFn: async (_url, init) => {
         assert.equal(init.redirect, 'manual');
+        assert.equal(init.resolvedAddress, '93.184.216.34');
+        assert.equal(init.resolvedFamily, 4);
+        assert.equal(init.headers['X-DeskMate-Delivery-Key'], 'wa-1:due');
         return { ok: false, status: 302 };
       }
     }
   );
   assert.equal(redirectWa.ok, false);
   assert.match(redirectWa.error, /redirect/i);
+
+  const pinnedRes = await resolveAndCheckProviderUrl('https://api.resend.com/emails', {
+    lookupFn: async () => [{ address: '93.184.216.34', family: 4 }]
+  });
+  assert.equal(pinnedRes.ok, true);
+  assert.equal(pinnedRes.resolvedAddress, '93.184.216.34');
+  assert.equal(pinnedRes.resolvedFamily, 4);
 });
 
 test('rate limiter bounds bucket state and sweep reclaims crashed pending leases once', async () => {

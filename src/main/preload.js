@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('deskmateAPI', {
   setTaskCloudSync: (id, payload) => ipcRenderer.invoke('deskmate:set-task-cloud', id, payload),
   deleteTask: (id) => ipcRenderer.invoke('deskmate:delete-task', id),
   markTaskReminded: (id) => ipcRenderer.invoke('deskmate:mark-task-reminded', id),
+  dismissTaskReminder: (id) => ipcRenderer.invoke('deskmate:dismiss-task', id),
+  snoozeTask: (id, minutes) => ipcRenderer.invoke('deskmate:snooze-task', id, minutes),
   saveSettings: (settings) => ipcRenderer.invoke('deskmate:save-settings', settings),
   pushHistory: (entry) => ipcRenderer.invoke('deskmate:push-history', entry),
   clearHistory: () => ipcRenderer.invoke('deskmate:clear-history'),

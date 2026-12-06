@@ -18,16 +18,16 @@ DeskMate targets users who want a quiet desktop desk utility rather than a cloud
 
 ### Implemented in Source
 
-- **Focused Radio-Desk Interface**: Keeps the `Desk` view centered on wake/listening status, one command bar with language selection (`auto`, `en-IN`, `hi-IN`, `en-US`), quick action chips, and today's pending tasks, with `Notes`, `Log`, and `Setup` in dedicated views and `prefers-reduced-motion` support (`src/renderer/styles.css`).
-- **System Tray and Startup Control**: Optional `Start with computer` launches hidden into the system tray / menu bar (`--launched-at-login` / `openAsHidden`), with pause/mute controls and sleep/resume awareness via `powerMonitor` (`src/main/main.js`).
-- **Local Wake Detection ("Hey RiRI")**: Uses **Silero VAD** plus **Whisper Small int8 / Whisper Base int8 (`en`)** transcript phrase matching (`WAKE_REGEX`) on in-memory 16 kHz PCM audio (`src/main/speechEngine.js`). It runs only while DeskMate is running and awake.
+- **Focused Radio-Desk Interface**: Keeps the `Desk` view centered on explicit assistant states (`ASLEEP`, `WAKE ARMED`, `LISTENING` / `FOLLOW-UP`, `SPEAKING`, `MUTED`, `MIC DENIED`, `UNSUPPORTED`), one command bar with language selection (`auto`, `en-IN`, `hi-IN`, `en-US`), quick action chips, and today's pending tasks, with `Tasks`, `Notes`, `Log`, and `Setup` in dedicated views, Tabler outline UI icons (`src/renderer/services/icons.mjs`), and `prefers-reduced-motion` support (`src/renderer/styles.css`).
+- **System Tray, App Mark & Startup Control**: Optional `Start with computer` launches hidden into the system tray / menu bar (`--launched-at-login` / `openAsHidden`), with tray controls for voice input, wake listening, mic mute, spoken replies, sound cues, start-on-login, and clean Quit (`src/main/main.js`). Uses the DeskMate radio-desk mark (`assets/deskmate-mark.svg` / `assets/icon.png`) for window, tray, and packaged builds.
+- **Local Wake Detection & Follow-Up Loop**: Uses **Silero VAD** plus **Whisper Small int8 / Whisper Base int8 (`en`)** transcript phrase matching (`WAKE_REGEX`) on in-memory 16 kHz PCM audio (`src/main/speechEngine.js`). On wake activation, DeskMate plays a subtle activation tone (respecting mute & sound-cue toggle, never on startup), says `"Hmm, what’s on today?"`, captures commands, and supports configurable follow-up turns (`0s`, `8s`, `15s`) until the user says `"stop"` / `"that's all"` / `"bas"` or times out.
 - **Offline Multilingual Command STT & OS TTS**: Captures spoken commands using **Silero VAD** and **Whisper Small int8 / Base int8** across English, Hinglish, and Hindi, then speaks responses via Web Speech / OS voices (preferring `hi-IN` voices such as `Lekha` when available, with fallback).
-- **Validated Command Router**: Supports typed and voice commands for tasks, IST reminders, local notes, task completion, app launching, media controls, time/date (`Asia/Kolkata`), and browser searches in Chrome/Brave/Safari/Edge/Firefox/default browser. `"Play music"` opens YouTube search results and never claims media playback started unless an OS player adapter confirms state.
-- **Local Persistence**: Stores notes, tasks, settings, and command history in atomic local JSON files (`src/main/store.js`, `0600` temp-file permissions on POSIX).
+- **Validated Command Router**: Supports typed and voice commands for tasks, IST reminders, local notes, task completion, app launching (disabled in Setup when not detected on the device), media controls, time/date (`Asia/Kolkata`), and browser searches in Chrome/Brave/Safari/Edge/Firefox/default browser. `"Play music"` opens YouTube search results and never claims media playback started unless an OS player adapter confirms state.
+- **Persistent Overdue Reminders & Actions**: Stores notes, tasks, settings, and command history in atomic local JSON files (`src/main/store.js`, `0600` temp-file permissions on POSIX). Local reminders (`Asia/Kolkata`) fire overdue and due alerts once across restarts and support **Complete**, **Snooze 10m**, and **Dismiss** without duplicates.
 
 ### Optional, Experimental, or Unverified
 
-- **Optional Local LLM Helper (`llmEnabled`)**: Can query a user-configured Ollama-compatible HTTP endpoint (`localhost`/`127.0.0.1` or non-private HTTPS) for intent fallback (`src/renderer/services/llm.mjs`), always constrained by `validateIntent` (`src/renderer/services/router.mjs`).
+- **Optional Conversation & Intent LLM (`llmEnabled`)**: Can probe a local Ollama instance (`GET /api/tags` on `127.0.0.1:11434`) or call an explicitly user-configured HTTPS chat-completions endpoint (`src/renderer/services/llm.mjs`, session-only optional API key) for `chat_reply` conversation or JSON intent fallback, always constrained by `validateIntent` (`src/renderer/services/router.mjs`). Never fakes an AI response when no chat model is configured.
 - **Optional Cloud Reminder Scheduler (`cloud/server.js`)**: Separate Node.js HTTP + `node:sqlite` (with JSON fallback) service for opt-in (`cloudSync: true`) reminders when your PC is off, via Resend email or official Meta WhatsApp Cloud API templates. Unconfigured by default (`Unavailable` in the UI).
 - **Physical Hardware Microphone & External Cloud Delivery**: Still require interactive desktop mic permission and an external deployed host with real provider credentials to verify end-to-end.
 
@@ -132,7 +132,7 @@ Source-confirmed controls currently implemented:
 - **Microphone & Speech Pipeline**: 16 kHz PCM frames remain in memory inside `Float32Array` buffers cleared on stop/finish; DeskMate never writes raw audio files to disk and never uploads microphone audio. Wake detection uses Silero VAD + Whisper `en` regex matching rather than a custom-trained wake model, and command STT uses stock multilingual Whisper ONNX rather than custom Hindi/Hinglish training.
 - **Electron Renderer & IPC Isolation**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `webviewTag: false`, popup denial (`setWindowOpenHandler`), navigation/redirect blocking, strict CSP (`object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'self'`), main-frame exact-URL sender verification (`isTrustedSender`), and redacted IPC error messages.
 - **Safe Command & URL Execution**: Typed, voice, and optional LLM outputs pass strict schema validation (`validateIntent`) before execution. Browser searches enforce HTTPS allowlisted hosts/paths (`www.youtube.com/results`, `www.google.com/search`) without userinfo, ports, fragments, or control characters. App/media execution uses static per-OS allowlists and `execFile(..., { shell: false })`.
-- **Cloud API Isolation & Hardening**: Multi-tenant `owner_id` scoping (`403` on cross-owner sync/complete/delete), constant-time token matching (`timingSafeEqual` over SHA-256 digests), dedicated `DESKMATE_SWEEP_SECRET`, strict JSON allowlists blocking prototype/mass-assignment keys and CRLF headers, 64 KB body cap (`413`), bounded socket-IP rate limiting (`429`, ignoring `X-Forwarded-For` / `Forwarded`), SSRF checks (`validateProviderUrl` + `resolveAndCheckProviderUrl` DNS verification and `redirect: 'manual'` blocking `3xx` redirects), and timestamped atomic delivery claiming with a 120s stale-lease recovery.
+- **Cloud API Isolation & Hardening**: Multi-tenant `owner_id` scoping (`403` on cross-owner sync/complete/delete), constant-time token matching (`timingSafeEqual` over SHA-256 digests), dedicated `DESKMATE_SWEEP_SECRET`, strict JSON allowlists blocking prototype/mass-assignment keys and CRLF headers, 64 KB body cap (`413`), bounded socket-IP rate limiting (`429`, ignoring `X-Forwarded-For` / `Forwarded`), SSRF checks (`validateProviderUrl` + `resolveAndCheckProviderUrl` DNS verification, socket-level IP pinning via `postJsonPinned` with TLS SNI, and `redirect: 'manual'` blocking `3xx` redirects), and timestamped atomic delivery claiming with a `120s` stale-lease recovery (`claimKey`-scoped finalization preventing overlapping sends after timeouts).
 
 Automated unit and security regression suites (`tests/deskmate.test.mjs`, `tests/security.test.mjs`) run locally, but DeskMate has **not** undergone an independent third-party security audit or penetration test and should not be labeled production-hardened.
 
@@ -182,7 +182,7 @@ EMAIL_FROM="DeskMate <reminders@your-domain.example>"
 
 ### ![License](assets/icons/license.svg) License
 
-DeskMate source code is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Shaurya Tiwari`). DeskMate's MIT license applies only to repository source files created for DeskMate; third-party npm packages (`electron`, `sherpa-onnx-node`, `electron-builder`) and downloaded Silero VAD / Whisper ONNX model weights remain subject to their respective upstream licenses. Technology brand SVGs in `assets/logos/` (`electron.svg`, `nodedotjs.svg`, `sqlite.svg`, `onnx.svg`, `javascript.svg`, `resend.svg`, `whatsapp.svg`) are sourced from Simple Icons (CC0 1.0 Public Domain); trademarks belong to their respective owners.
+DeskMate source code is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 Shaurya Tiwari`). DeskMate's MIT license applies only to repository source files created for DeskMate; third-party npm packages (`electron`, `sherpa-onnx-node`, `electron-builder`) and downloaded Silero VAD / Whisper ONNX model weights remain subject to their respective upstream licenses. UI action icons in `assets/tabler/` and `src/renderer/services/icons.mjs` use Tabler Icons (MIT License). Technology brand SVGs in `assets/logos/` (`electron.svg`, `nodedotjs.svg`, `sqlite.svg`, `onnx.svg`, `javascript.svg`, `resend.svg`, `whatsapp.svg`) are sourced from Simple Icons (CC0 1.0 Public Domain); trademarks belong to their respective owners.
 
 ---
 
@@ -192,8 +192,11 @@ DeskMate source code is licensed under the [MIT License](LICENSE) (`Copyright (c
 Virtual Desktop Mate/
 ├── assets/
 │   ├── deskmate-logo.svg         Original radio-desk wordmark SVG
+│   ├── deskmate-mark.svg         Radio-desk SVG app/tray mark
+│   ├── icon.png                  512x512 desktop package icon
 │   ├── icons/                    Custom SVG section icons
 │   ├── logos/                    Local Simple Icons SVGs for Tech Stack
+│   ├── tabler/                   Verified MIT Tabler outline icons
 │   └── tray/                     Menu bar / tray PNG icons
 ├── cloud/server.js               Authenticated multi-tenant SQLite reminder server
 ├── scripts/setup-models.js       Downloads Silero VAD + Whisper Base & Small ONNX models

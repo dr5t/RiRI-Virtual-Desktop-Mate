@@ -97,6 +97,17 @@ function normalizeSpeechText(text) {
     .trim();
 }
 
+export function isStopConversationPhrase(text) {
+  const clean = String(text || '')
+    .toLowerCase()
+    .replace(/^(?:hey\s+)?riri[,:\s]+/i, '')
+    .replace(/[.!?।]+$/g, '')
+    .trim();
+  return /^(?:stop|stop\s+listening|that'?s\s+all|that\s+is\s+all|nothing\s+else|done|exit|cancel|bye|goodbye|bas(?:\s+ho\s+gaya)?|ho\s+gaya|theek\s+hai|band\s+karo)$/i.test(
+    clean
+  );
+}
+
 function normalizeBrowserName(name) {
   const clean = String(name || '').trim().toLowerCase();
   if (clean.includes('brave')) return 'brave';
@@ -485,6 +496,10 @@ export function validateIntent(intent, options = {}) {
         replyLang
       };
     }
+    case 'chat_reply': {
+      const reply = typeof intent.reply === 'string' ? intent.reply.trim().slice(0, 260) : '';
+      return reply ? { type: 'chat_reply', reply, raw: intent.raw || '', replyLang } : { type: 'unsupported' };
+    }
     default:
       return {
         type: 'unsupported',
@@ -673,6 +688,10 @@ export async function executeCommand(rawIntent, deps = {}) {
         spoken = msg;
       }
       return { ok: true, intent: 'open_browser_search', message: msg, speakText: spoken, replyLang: intent.replyLang };
+    }
+
+    case 'chat_reply': {
+      return { ok: true, intent: 'chat_reply', message: intent.reply, speakText: intent.reply, replyLang: intent.replyLang };
     }
 
     default:

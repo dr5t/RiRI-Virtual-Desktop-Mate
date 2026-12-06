@@ -102,15 +102,20 @@ select:focus-visible {
 .brand-badge {
   width: 34px;
   height: 34px;
-  display: grid;
-  place-items: center;
-  background: var(--ink);
-  color: var(--paper-card);
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.04em;
-  border: 1.5px solid var(--border);
+  display: block;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ui-icon {
+  display: block;
 }
 
 .brand-name {
@@ -312,6 +317,21 @@ select:focus-visible {
 .status-pill.is-wake {
   background: var(--paper-well);
   color: var(--ink);
+}
+
+.status-pill.is-asleep {
+  background: var(--paper);
+  color: var(--ink-muted);
+}
+
+.status-pill.is-muted {
+  background: var(--paper-well);
+  color: var(--tomato-dark);
+  border-color: var(--tomato);
+}
+
+.status-pill {
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .station-tag {
@@ -716,6 +736,22 @@ select:focus-visible {
 .browser-pill.is-unavailable,
 .app-pill.is-unavailable {
   color: var(--ink-muted);
+}
+
+.app-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.panel-card:not([hidden]) {
+  animation: deskReveal 180ms ease-out both;
+}
+
+.row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
 }
 
 .help-card,
@@ -1135,6 +1171,7 @@ select:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .app-shell,
+  .panel-card:not([hidden]),
   .mic-trigger.is-listening .mic-ring,
   .equalizer.is-active .eq-bar,
   .equalizer.is-speaking .eq-bar,

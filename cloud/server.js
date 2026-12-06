@@ -2,12 +2,14 @@ const crypto = require('node:crypto');
 const dns = require('node:dns');
 const fs = require('node:fs');
 const http = require('node:http');
+const https = require('node:https');
 const net = require('node:net');
 const path = require('node:path');
 
 const MAX_BODY_BYTES = 65536;
 const MAX_TASKS_PER_USER = 100;
 const CLAIM_LEASE_MS = 120_000;
+const PROVIDER_TIMEOUT_MS = 8000;
 const MAX_RATE_LIMIT_BUCKETS = 2048;
 const MIN_DUE_MS = Date.parse('2020-01-01T00:00:00.000Z');
 const MAX_FUTURE_MS = 2 * 366 * 24 * 60 * 60 * 1000;
@@ -110,7 +112,14 @@ function validateProviderUrl(rawUrl, { allowLocalTestProvider = false } = {}) {
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (allowLocalTestProvider && (host === '127.0.0.1' || host === 'localhost' || host === '::1')) {
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return { ok: true, url: parsed.toString(), host, isLocalTest: true };
+      return {
+        ok: true,
+        url: parsed.toString(),
+        host,
+        isLocalTest: true,
+        resolvedAddress: host === '::1' ? '::1' : '127.0.0.1',
+        resolvedFamily: host === '::1' ? 6 : 4
+      };
     }
     return { ok: false, reason: 'Blocked local provider protocol.' };
   }
@@ -123,7 +132,15 @@ function validateProviderUrl(rawUrl, { allowLocalTestProvider = false } = {}) {
   if (isBlockedHostname(host)) {
     return { ok: false, reason: 'Blocked private or metadata provider host.' };
   }
-  return { ok: true, url: parsed.toString(), host, isLocalTest: false };
+  const ipFamily = net.isIP(host);
+  return {
+    ok: true,
+    url: parsed.toString(),
+    host,
+    isLocalTest: false,
+    resolvedAddress: ipFamily ? host : '',
+    resolvedFamily: ipFamily || 0
+  };
 }
 
 async function resolveAndCheckProviderUrl(
@@ -144,10 +161,67 @@ async function resolveAndCheckProviderUrl(
         return { ok: false, reason: 'Blocked private or metadata DNS resolution.' };
       }
     }
-    return checked;
+    const primary = records[0];
+    const family = primary.family === 6 || net.isIP(primary.address) === 6 ? 6 : 4;
+    return {
+      ...checked,
+      resolvedAddress: primary.address,
+      resolvedFamily: family
+    };
   } catch {
     return { ok: false, reason: 'Provider DNS lookup failed.' };
   }
+}
+
+function postJsonPinned({ url, headers, body, signal, resolvedAddress, resolvedFamily, fetchFn = globalThis.fetch }) {
+  if (fetchFn !== globalThis.fetch) {
+    return fetchFn(url, {
+      method: 'POST',
+      redirect: 'manual',
+      signal,
+      headers,
+      body,
+      resolvedAddress,
+      resolvedFamily
+    });
+  }
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const transport = parsed.protocol === 'https:' ? https : http;
+    const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
+    const pinnedLookup = (_hostname, opts, cb) => {
+      if (typeof opts === 'function') {
+        return opts(null, resolvedAddress, resolvedFamily);
+      }
+      if (opts && opts.all) {
+        return cb(null, [{ address: resolvedAddress, family: resolvedFamily }]);
+      }
+      return cb(null, resolvedAddress, resolvedFamily);
+    };
+    const req = transport.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Length': Buffer.byteLength(body)
+        },
+        servername: parsed.protocol === 'https:' ? parsed.hostname : undefined,
+        lookup: resolvedAddress ? pinnedLookup : undefined,
+        signal
+      },
+      (res) => {
+        res.resume();
+        const status = res.statusCode || 500;
+        resolve({ ok: status >= 200 && status < 300, status });
+      }
+    );
+    req.on('error', (err) => reject(err));
+    req.end(body);
+  });
 }
 
 function inspectObjectKeys(obj, allowedKeys, label) {
@@ -659,7 +733,7 @@ function createCloudDb(dbPath) {
 }
 
 async function sendEmailViaResend(
-  { to, subject, text },
+  { to, subject, text, deliveryKey },
   { env = process.env, fetchFn = globalThis.fetch, lookupFn = dns.promises.lookup, allowLocalTestProvider = false } = {}
 ) {
   const apiKey = env.RESEND_API_KEY;
@@ -675,17 +749,24 @@ async function sendEmailViaResend(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
   try {
-    const res = await fetchFn(urlCheck.url, {
-      method: 'POST',
-      redirect: 'manual',
+    const headers = {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json'
+    };
+    if (deliveryKey) {
+      headers['Idempotency-Key'] = deliveryKey;
+      headers['X-DeskMate-Delivery-Key'] = deliveryKey;
+    }
+    const res = await postJsonPinned({
+      url: urlCheck.url,
+      headers,
+      body: JSON.stringify({ from, to: [to], subject, text }),
       signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ from, to: [to], subject, text })
+      resolvedAddress: urlCheck.resolvedAddress,
+      resolvedFamily: urlCheck.resolvedFamily,
+      fetchFn
     });
     if (res.status >= 300 && res.status < 400) {
       return { ok: false, status: res.status, error: 'Blocked provider redirect.' };
@@ -702,7 +783,7 @@ async function sendEmailViaResend(
 }
 
 async function sendOfficialWhatsapp(
-  { to, templateParams },
+  { to, templateParams, deliveryKey },
   { env = process.env, fetchFn = globalThis.fetch, lookupFn = dns.promises.lookup, allowLocalTestProvider = false } = {}
 ) {
   const token = env.WHATSAPP_TOKEN;
@@ -724,16 +805,18 @@ async function sendOfficialWhatsapp(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
   try {
-    const res = await fetchFn(urlCheck.url, {
-      method: 'POST',
-      redirect: 'manual',
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    };
+    if (deliveryKey) {
+      headers['X-DeskMate-Delivery-Key'] = deliveryKey;
+    }
+    const res = await postJsonPinned({
+      url: urlCheck.url,
+      headers,
       body: JSON.stringify({
         messaging_product: 'whatsapp',
         to: to.replace(/[^+\d]/g, ''),
@@ -748,7 +831,11 @@ async function sendOfficialWhatsapp(
             }
           ]
         }
-      })
+      }),
+      signal: controller.signal,
+      resolvedAddress: urlCheck.resolvedAddress,
+      resolvedFamily: urlCheck.resolvedFamily,
+      fetchFn
     });
     if (res.status >= 300 && res.status < 400) {
       return { ok: false, status: res.status, error: 'Blocked provider redirect.' };
@@ -776,6 +863,7 @@ async function runDueReminderSweep(
     const recipient = task.recipient || db.getRecipient(ownerId);
     const deliveryKey = `${task.id}:${task.dueAt}`;
     const claimKey = `claim:${crypto.randomUUID()}`;
+    const claimStartedMs = Date.now();
     if (!db.claimDelivery(task.id, ownerId, claimKey, nowMs)) continue;
 
     const channels = [];
@@ -786,7 +874,8 @@ async function runDueReminderSweep(
         {
           to: recipient.email,
           subject: `DeskMate reminder: ${task.title}`,
-          text: `Reminder due: ${task.title}\nScheduled time: ${task.dueAt}\n`
+          text: `Reminder due: ${task.title}\nScheduled time: ${task.dueAt}\n`,
+          deliveryKey
         },
         { env, fetchFn, lookupFn, allowLocalTestProvider }
       );
@@ -794,11 +883,17 @@ async function runDueReminderSweep(
       if (emailRes.ok) anySent = true;
     }
 
-    if (task.cloudChannels?.whatsapp && recipient.whatsappOptIn && recipient.whatsapp) {
+    if (
+      task.cloudChannels?.whatsapp &&
+      recipient.whatsappOptIn &&
+      recipient.whatsapp &&
+      Date.now() - claimStartedMs < CLAIM_LEASE_MS - PROVIDER_TIMEOUT_MS - 5000
+    ) {
       const waRes = await sendOfficialWhatsapp(
         {
           to: recipient.whatsapp,
-          templateParams: [task.title, task.dueAt]
+          templateParams: [task.title, task.dueAt],
+          deliveryKey
         },
         { env, fetchFn, lookupFn, allowLocalTestProvider }
       );
@@ -809,7 +904,7 @@ async function runDueReminderSweep(
     if (anySent) {
       const sentAt = new Date(nowMs).toISOString();
       db.finalizeDelivery(task.id, ownerId, claimKey, sentAt, deliveryKey);
-    } else {
+    } else if (Date.now() - claimStartedMs < CLAIM_LEASE_MS - 1000) {
       db.releaseDelivery(task.id, ownerId, claimKey);
     }
     results.push({ id: task.id, ownerId, sent: anySent, channels });
