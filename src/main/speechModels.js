@@ -343,7 +343,7 @@ function createPackDownloadManager({
           { shell: false, timeout: 10000 }
         );
         const parsed = parseWavPcm16(tmpWav);
-        if (parsed?.samples?.length) {
+        if (parsed?.samples?.length >= 3000) {
           return {
             ok: true,
             samples: parsed.samples,

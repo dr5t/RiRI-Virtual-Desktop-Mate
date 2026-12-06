@@ -66,7 +66,7 @@ test('offline speechEngine wake detection across Indian voices, zero false activ
       return padded;
     };
 
-    for (const [voice, phrase] of [['Aman', 'Hey RiRI'], ['Tara', 'Hey RiRI'], ['Samantha', 'Hey Ri Ri']]) {
+    for (const [voice, phrase] of [['Aman', 'Hey Ree-Ree'], ['Rishi', 'Hey Ree-Ree'], ['Samantha', 'Hey Ri Ri']]) {
       engine.startWake();
       const pcm = synth(voice, phrase);
       let hit = null;
@@ -105,7 +105,7 @@ test('offline speechEngine wake detection across Indian voices, zero false activ
       return out || engine.finishCommand();
     };
 
-    const dbmsSpoken = runStt('Aman', 'auto', 'DBMS revision shaam 6 baje yaad dila dena');
+    const dbmsSpoken = runStt('Rishi', 'auto', 'DBMS revision shaam 6 baje yaad dila dena');
     const dbmsIntent = parseCommand(dbmsSpoken.text, { now: new Date('2026-12-06T09:00:00.000Z') });
     assert.equal(dbmsIntent.type, 'create_reminder');
     assert.equal(dbmsIntent.dueAt, '2026-12-06T12:30:00.000Z');

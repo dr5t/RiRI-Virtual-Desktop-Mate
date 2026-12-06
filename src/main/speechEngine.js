@@ -180,7 +180,7 @@ function createSpeechEngine({ searchDirs = [] } = {}) {
   }
 
 function trimSpeechSegment(samples) {
-  if (!samples || samples.length <= 6400) return samples;
+  if (!samples || samples.length <= 24000) return samples;
   const win = 512;
   let lastActive = samples.length;
   for (let end = samples.length; end >= win; end -= win) {
@@ -189,13 +189,13 @@ function trimSpeechSegment(samples) {
       const a = Math.abs(samples[i]);
       if (a > peak) peak = a;
     }
-    if (peak >= 0.015) {
+    if (peak >= 0.005) {
       lastActive = end;
       break;
     }
   }
-  const clippedEnd = Math.min(samples.length, lastActive + 3200);
-  return clippedEnd >= 3200 ? samples.subarray(0, clippedEnd) : samples;
+  const clippedEnd = Math.min(samples.length, lastActive + 4800);
+  return clippedEnd >= 8000 ? samples.subarray(0, clippedEnd) : samples;
 }
 
 function decodeWithRecognizer(rec, samples) {

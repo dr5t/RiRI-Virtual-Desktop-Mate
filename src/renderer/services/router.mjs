@@ -53,13 +53,13 @@ const DEVANAGARI_KEYWORD_MAP = [
   [/कैलकुलेटर/g, 'Calculator'],
   [/टर्मिनल/g, 'Terminal'],
   [/स्पॉटिफाई/g, 'Spotify'],
-  [/दीबिमस|दिब्यम्स|डीबीएमएस/g, 'DBMS'],
+  [/दीबिमस|दिब्यमस|दिब्यम्स|डीबीएमएस/g, 'DBMS'],
   [/रीविजन|रेविजन/g, 'revision'],
   [/खोलो|ओपन करो/g, 'kholo'],
   [/सर्च करो|खोजो/g, 'search karo'],
   [/नोट्स|नोट/g, 'note'],
   [/सेव करो|लिखो/g, 'save karo'],
-  [/याद\s*दिल(?:ा\s*देना|डेना)|याद्दिल\s*देना|याद\s*दिलाओ|रिमाइंडर/g, 'yaad dila dena'],
+  [/याद\s*दिल(?:ा\s*)?(?:देना|डेना)|याद्दिल\s*(?:देना|डेना)|याद\s*दिलाओ|रिमाइंडर/g, 'yaad dila dena'],
   [/आज/g, 'aaj'],
   [/मेरे|मेरा/g, 'mere'],
   [/क्या/g, 'kya'],
@@ -91,7 +91,8 @@ function normalizeSpeechText(text) {
   }
   return out
     .replace(/^(?:hey\s+)?riri[,:\s]+/i, '')
-    .replace(/^(?:and\s+search\s+)?(brave|chrome|safari|edge|firefox)\s*k(?:h)?olo\b/i, '$1 kholo')
+    .replace(/^(?:and\s+search\s+(?:for\s+)?)?(brave|chrome|safari|edge|firefox)\s*k(?:h)?olo\b/i, '$1 kholo')
+    .replace(/\byoutube\s+pa\s*lo[\s-]*(?:fi|fee)\b/gi, 'youtube par lo-fi')
     .replace(/\bshyam(?=\s+\d{1,2}\s*(?::\d{2})?\s*bh?a?je\b)/gi, 'shaam')
     .replace(/\bbhaje\b/gi, 'baje')
     .replace(/\byaa?d\s+dill?a(?:\s+d[eo]na?)?/gi, 'yaad dila dena')
